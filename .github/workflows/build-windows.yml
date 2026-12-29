@@ -12,9 +12,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install deps
-        run: pip install --upgrade yt-dlp imageio-ffmpeg pyinstaller
+        run: pip install --upgrade "yt-dlp[default,curl-cffi]" imageio-ffmpeg pyinstaller
+      - name: Download Deno (JS runtime for YouTube)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile deno.zip
+          Expand-Archive -Path deno.zip -DestinationPath deno-bin -Force
+          .\deno-bin\deno.exe --version
       - name: Build EXE
-        run: pyinstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all imageio_ffmpeg y_downloader.py
+        run: pyinstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all curl_cffi --collect-all imageio_ffmpeg --add-binary "deno-bin\deno.exe;." y_downloader.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
