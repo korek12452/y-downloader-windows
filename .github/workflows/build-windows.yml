@@ -12,15 +12,25 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install deps
-        run: pip install --upgrade "yt-dlp[default,curl-cffi]" imageio-ffmpeg pyinstaller
+        run: pip install --upgrade "yt-dlp[default,curl-cffi]" "bgutil-ytdlp-pot-provider==2.0.2" imageio-ffmpeg pyinstaller
       - name: Download Deno (JS runtime for YouTube)
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile deno.zip
           Expand-Archive -Path deno.zip -DestinationPath deno-bin -Force
           .\deno-bin\deno.exe --version
+      - name: Bundle bgutil PO-token provider (script mode, same version as plugin)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git bgutil-src
+          New-Item -ItemType Directory -Force bgutil | Out-Null
+          Copy-Item -Recurse bgutil-src\server bgutil\server
+          Push-Location bgutil\server
+          ..\..\deno-bin\deno.exe install --allow-scripts=npm:canvas --frozen
+          Pop-Location
+          Get-ChildItem bgutil\server | Select-Object Name
       - name: Build EXE
-        run: pyinstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all curl_cffi --collect-all imageio_ffmpeg --add-binary "deno-bin\deno.exe;." y_downloader.py
+        run: pyinstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all yt_dlp_plugins --collect-all curl_cffi --collect-all imageio_ffmpeg --add-binary "deno-bin\deno.exe;." --add-data "bgutil;bgutil" y_downloader.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
