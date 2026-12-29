@@ -52,3 +52,10 @@ pip install libtorrent
 - 🍪 ব্রাউজার লগইন অপশন: YouTube আটকালে Chrome/Edge/Firefox বেছে নিন
   (Chrome বাছলে Chrome পুরো বন্ধ রাখুন, না হলে কুকি পড়া যায় না)
 - ভুল হলে বাংলায় কারণ + করণীয় দেখাবে
+
+
+## v1.2
+- Edge cookies default, cookies.txt import button (auto from Downloads/Desktop), connection test + diagnostic log buttons.
+- 5 strategies: mweb+PO-token, web_safari/visionos, tv/android_vr, default, mweb; proxy-env bypass + Connection: close on retries.
+- GitHub build bundles bgutil-ytdlp-pot-provider 2.0.2 script + Deno inside exe (PO token per video).
+- If still Remote end closed: run connection test, turn off VPN/proxy, allow app in antivirus HTTPS/SSL scanning, send log file.

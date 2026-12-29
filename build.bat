@@ -37,7 +37,7 @@ exit /b 1
 if errorlevel 1 goto :pip_failed
 echo.
 echo EXE banano hocche... / Building EXE...
-%PY% -m PyInstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all curl_cffi --collect-all imageio_ffmpeg y_downloader.py
+%PY% -m PyInstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all curl_cffi --collect-all yt_dlp_plugins --collect-all imageio_ffmpeg y_downloader.py
 echo.
 if exist "dist\Y Downloader.exe" goto :built
 echo [ERROR] EXE banano jayni - uporer error dekhen.

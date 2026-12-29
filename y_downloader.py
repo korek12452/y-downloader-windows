@@ -13,6 +13,7 @@ import threading
 import queue
 import subprocess
 import traceback
+import socket, ssl, datetime, shutil
 from shutil import which
 
 try:
@@ -22,7 +23,7 @@ except Exception:
     tk = None
 
 APP_NAME = "Y Downloader"
-VERSION = "1.1"
+VERSION = "1.2"
 
 # ---------- helpers ----------
 def default_download_dir():
@@ -87,6 +88,65 @@ def impersonate_target():
         return ImpersonateTarget.from_str("chrome")
     except Exception:
         return None
+
+
+def app_data_dir():
+    base=os.environ.get("APPDATA") or os.path.expanduser("~")
+    d=os.path.join(base,"Y Downloader"); os.makedirs(d,exist_ok=True); return d
+def cookies_file_path():
+    return os.path.join(app_data_dir(),"cookies.txt")
+def find_bgutil_home():
+    roots=[]
+    if getattr(sys,"_MEIPASS",None): roots.append(sys._MEIPASS)
+    try: roots.append(os.path.dirname(os.path.abspath(sys.argv[0])))
+    except Exception: pass
+    roots += [os.path.dirname(os.path.abspath(__file__)), os.path.expanduser("~")]
+    for r in roots:
+        for cand in [os.path.join(r,"bgutil","server"),os.path.join(r,"bgutil-ytdlp-pot-provider","server"),os.path.join(r,"server")]:
+            if os.path.isdir(os.path.join(cand,"src")) or os.path.isdir(os.path.join(cand,"build")):
+                return cand
+    return None
+LOG_PATH=None
+def log_line(msg):
+    global LOG_PATH
+    try:
+        if not LOG_PATH: LOG_PATH=os.path.join(default_download_dir(),"y-downloader-log.txt")
+        m=str(msg)
+        if "cookie:" in m.lower() or "authorization:" in m.lower(): m="[redacted header]"
+        with open(LOG_PATH,"a",encoding="utf-8") as f:
+            f.write(datetime.datetime.now().isoformat(timespec="seconds")+" "+m+"\n")
+    except Exception: pass
+class YLogger:
+    def debug(self,m): log_line(m)
+    def info(self,m): log_line(m)
+    def warning(self,m): log_line("WARN "+str(m))
+    def error(self,m): log_line("ERROR "+str(m))
+def test_connection():
+    out=[]
+    try:
+        import yt_dlp; out.append("yt-dlp: "+yt_dlp.version.__version__)
+    except Exception as e: out.append("yt-dlp: MISSING "+str(e))
+    out.append("JS runtime: "+str(find_js_runtime()))
+    out.append("bgutil PO-token: "+str(find_bgutil_home() or "not bundled/found"))
+    out.append("ffmpeg: "+str(find_ffmpeg() or "missing"))
+    for k in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy","ALL_PROXY"):
+        if os.environ.get(k): out.append(f"Proxy env {k} set (VPN/proxy hote pare)")
+    for host in ("www.youtube.com","i.ytimg.com"):
+        try:
+            ips=socket.getaddrinfo(host,443,proto=socket.IPPROTO_TCP)
+            out.append(f"DNS {host}: OK {sorted(set(x[4][0] for x in ips))[:3]}")
+        except Exception as e: out.append(f"DNS {host}: FAIL {e}")
+        try:
+            ctx=ssl.create_default_context()
+            with socket.create_connection((host,443),timeout=10) as sock:
+                with ctx.wrap_socket(sock,server_hostname=host) as ss:
+                    cert=ss.getpeercert(); issuer=dict(x[0] for x in cert.get("issuer",()))
+                    ss.sendall(f"GET /robots.txt HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: Mozilla/5.0\r\n\r\n".encode())
+                    data=ss.recv(200).decode("iso-8859-1","replace").splitlines()
+                    out.append(f"HTTPS {host}: {data[0] if data else 'EMPTY RESPONSE'} issuer={issuer.get('organizationName') or issuer.get('commonName')}")
+        except Exception as e: out.append(f"HTTPS {host}: FAIL {type(e).__name__}: {e}")
+    out.append("Tip: HTTPS EMPTY/FAIL hole VPN/proxy bondho, antivirus HTTPS/SSL scanning-e Y Downloader allow korun.")
+    txt="\n".join(out); log_line("TEST\n"+txt); return txt
 
 # কোন ভুলে আবার চেষ্টা করলে লাভ আছে
 _RETRYABLE = ("remote end closed", "unable to download api page",
@@ -188,9 +248,11 @@ class DownloadJob:
 # আবার চেষ্টার কৌশল: ১) স্বাভাবিক+impersonate  ২) অন্য player client
 # ৩) আরেক client সেট, impersonate ছাড়া (কিছু নেটে ওটাই চলে)
 _STRATEGIES = [
-    {"clients": None, "impersonate": True},
-    {"clients": ["web_safari", "mweb", "tv", "web_embedded"], "impersonate": True},
-    {"clients": ["tv", "web_embedded", "android_vr", "web"], "impersonate": False},
+    {"clients": ["mweb","web_safari","tv","web_embedded"], "impersonate": True, "proxy": None, "close": False},
+    {"clients": ["web_safari","visionos","tv_samsung","web"], "impersonate": True, "proxy": "", "close": True},
+    {"clients": ["tv","web_embedded","android_vr","visionos"], "impersonate": False, "proxy": "", "close": True},
+    {"clients": None, "impersonate": False, "proxy": "", "close": True},
+    {"clients": ["mweb","web"], "impersonate": False, "proxy": None, "close": True},
 ]
 
 class Downloader:
@@ -208,7 +270,7 @@ class Downloader:
             "noplaylist": not job.playlist,
             "continuedl": True,          # pause-এর পর resume এখান থেকে
             "progress_hooks": [hook],
-            "quiet": True,
+            "quiet": True, "verbose": True, "logger": YLogger(),
             "no_warnings": True,
             # --- সংযোগ কেটে যাওয়া / Remote end closed-এর বিরুদ্ধে ---
             "retries": 10,
@@ -231,13 +293,19 @@ class Downloader:
             target = impersonate_target()
             if target is not None:
                 opts["impersonate"] = target
-        if strat["clients"]:
-            opts["extractor_args"] = {"youtube": {"player_client": strat["clients"]}}
+        ea={}
+        if strat["clients"]: ea["youtube"]={"player_client": strat["clients"]}
+        bg=find_bgutil_home()
+        if bg: ea["youtubepot-bgutilscript"]={"server_home":[bg]}
+        if ea: opts["extractor_args"]=ea
+        if strat.get("proxy") is not None: opts["proxy"]=strat["proxy"]
+        if strat.get("close"): opts["http_headers"]["Connection"]="close"
         if self.js_runtime:
             opts["js_runtimes"] = {self.js_runtime: {"path": self.js_path}}
             opts["remote_components"] = ["ejs:github"]
-        if job.browser and job.browser != "none":
-            # Sir নিজে বেছে দিলে তবেই ব্রাউজারের কুকি পড়া হয়
+        if job.browser == "cookiesfile" and os.path.isfile(cookies_file_path()):
+            opts["cookiefile"]=cookies_file_path()
+        elif job.browser and job.browser != "none":
             opts["cookiesfrombrowser"] = (job.browser,)
         if self.ffmpeg:
             opts["ffmpeg_location"] = self.ffmpeg
@@ -278,15 +346,15 @@ class Downloader:
                 self.on_update(job)
 
         last_error = ""
-        for attempt in range(3):          # অটো আবার চেষ্টা: মোট ৩ বার
+        for attempt in range(5):
             if job.pause_flag.is_set() or job.cancel_flag.is_set():
                 break
             job.attempt = attempt + 1
             if attempt:
-                job.error = f"আবার চেষ্টা {attempt + 1}/৩…"
+                job.error = f"আবার চেষ্টা {attempt + 1}/৫…"
                 job.speed = ""; job.eta = ""
                 self.on_update(job)
-                time.sleep(3 * attempt)   # ৩সে, তারপর ৬সে বিরতি
+                time.sleep(min(3*attempt,9))
                 if job.pause_flag.is_set() or job.cancel_flag.is_set():
                     break
             try:
@@ -303,7 +371,7 @@ class Downloader:
                 if job.pause_flag.is_set() or job.cancel_flag.is_set():
                     last_error = ""
                     break
-                last_error = str(e)
+                last_error = str(e); log_line(f"ATTEMPT {attempt+1} FAIL {job.url} :: {last_error}")
                 if not is_retryable(last_error):
                     break
 
@@ -425,9 +493,9 @@ class App:
         self.quality = tk.StringVar(value="best")
         self.h264 = tk.BooleanVar(value=True)
         self.playlist = tk.BooleanVar(value=False)
-        self.browser_options = {"বন্ধ (কুকি নয়)": "none", "Chrome": "chrome",
-                                "Edge": "edge", "Firefox": "firefox"}
-        self.browser_label = tk.StringVar(value="বন্ধ (কুকি নয়)")
+        self.browser_options = {"Edge (ডিফল্ট)": "edge", "বন্ধ (কুকি নয়)": "none", "Chrome": "chrome",
+                                "Firefox": "firefox", "cookies.txt ফাইল": "cookiesfile"}
+        self.browser_label = tk.StringVar(value="Edge (ডিফল্ট)")
         self._build()
         for _ in range(2):  # একসাথে ২টা ডাউনলোড
             threading.Thread(target=self._worker, daemon=True).start()
@@ -538,11 +606,15 @@ class App:
                        font=("Segoe UI", 10), padx=10)
         menu["menu"].configure(bg=CARD, fg=TXT, activebackground=ACC)
         menu.pack(side="left", padx=8)
-        tk.Label(crow, text="YouTube আটকালে Chrome/Edge বেছে আবার চেষ্টা করুন "
+        tk.Button(crow,text="🍪 cookies.txt আনুন",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.import_cookies).pack(side="left",padx=4)
+        tk.Button(crow,text="🔍 সংযোগ টেস্ট",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.run_test).pack(side="left",padx=4)
+        tk.Button(crow,text="📄 লগ",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.open_log).pack(side="left",padx=4)
+        tk.Label(crow, text="Edge ডিফল্ট; আটকালে cookies.txt আনুন "
                             "(ওই ব্রাউজারে লগইন থাকতে হবে; Chrome বন্ধ রাখলে ভালো)",
                  bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(side="left")
         js = self.engine.js_runtime
-        tk.Label(f, text=("✅ YouTube ইঞ্জিন তৈরি (JS runtime: " + js + ")"
+        bg=find_bgutil_home()
+        tk.Label(f, text=("✅ YouTube ইঞ্জিন তৈরি (JS: " + js + (" + PO-token ✅" if bg else " , PO-token নেই") + ")"
                           if js else
                           "⚠️ JS runtime (Deno/Node) পাওয়া যায়নি — কিছু ভিডিওর "
                           "কোয়ালিটি কম আসতে পারে"),
@@ -637,6 +709,36 @@ class App:
         if d:
             self.outdir.set(d)
 
+
+    def import_cookies(self):
+        # auto: Downloads/Desktop-e cookies.txt thakle age seta
+        cands=[os.path.join(os.path.expanduser("~"),"Downloads","cookies.txt"),os.path.join(os.path.expanduser("~"),"Desktop","cookies.txt")]
+        src=next((c for c in cands if os.path.isfile(c)),None)
+        if not src:
+            src=filedialog.askopenfilename(title="cookies.txt বেছে নিন",filetypes=[("Cookies","*.txt"),("All","*.*")])
+        if not src: return
+        try:
+            txt=open(src,encoding="utf-8",errors="ignore").read()
+            if "youtube.com" not in txt and ".google.com" not in txt:
+                messagebox.showwarning(APP_NAME,"এই ফাইলে YouTube কুকি পাওয়া যায়নি স্যার।"); return
+            shutil.copyfile(src,cookies_file_path())
+            self.browser_label.set("cookies.txt ফাইল")
+            messagebox.showinfo(APP_NAME,"✅ cookies.txt নেওয়া হয়েছে। এখন Download চাপুন।")
+        except Exception as e: messagebox.showerror(APP_NAME,str(e))
+    def run_test(self):
+        messagebox.showinfo(APP_NAME,"সংযোগ টেস্ট চলছে স্যার, একটু অপেক্ষা…")
+        def work():
+            txt=test_connection()
+            self.root.after(0,lambda: messagebox.showinfo(APP_NAME+" — সংযোগ টেস্ট",txt[:1800]))
+        threading.Thread(target=work,daemon=True).start()
+    def open_log(self):
+        log_line("log opened by user")
+        p=LOG_PATH or os.path.join(default_download_dir(),"y-downloader-log.txt")
+        try:
+            if sys.platform.startswith("win"): os.startfile(p)
+            elif sys.platform=="darwin": subprocess.Popen(["open",p])
+            else: subprocess.Popen(["xdg-open",p])
+        except Exception: messagebox.showinfo(APP_NAME,p)
     def add_jobs(self):
         raw = self.url_text.get("1.0", "end").strip()
         urls = [u.strip() for u in raw.replace(",", "\n").splitlines() if u.strip()]
