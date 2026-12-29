@@ -43,3 +43,12 @@ pip install libtorrent
   (run.bat প্রতিবার নিজেই আপডেট করে নেয়)
 - **Windows Defender সতর্কতা:** নিজে বানানো .exe-তে "More info → Run anyway" দিন
 - শুধু নিজের/অনুমতি আছে এমন কনটেন্ট ডাউনলোড করুন
+
+## v1.1 — "Remote end closed" ফিক্স
+- একবারেই তথ্য+ডাউনলোড (আগে দুইবার YouTube-কে ডাকত — সংযোগ কাটার সুযোগ দ্বিগুণ ছিল)
+- অটো আবার চেষ্টা ৩ বার, প্রতিবার আলাদা player client কৌশলে
+- IPv4 জোর করে, socket timeout, বেশি retries, Chrome-এর মতো TLS (curl_cffi)
+- Deno JS runtime .exe-র ভেতরে বান্ডল (GitHub বিল্ডে)
+- 🍪 ব্রাউজার লগইন অপশন: YouTube আটকালে Chrome/Edge/Firefox বেছে নিন
+  (Chrome বাছলে Chrome পুরো বন্ধ রাখুন, না হলে কুকি পড়া যায় না)
+- ভুল হলে বাংলায় কারণ + করণীয় দেখাবে

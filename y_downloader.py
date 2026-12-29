@@ -8,10 +8,12 @@ Torrent: magnet link (libtorrent থাকলে; না থাকলে মে�
 """
 import os
 import sys
+import time
 import threading
 import queue
 import subprocess
 import traceback
+from shutil import which
 
 try:
     import tkinter as tk
@@ -20,7 +22,7 @@ except Exception:
     tk = None
 
 APP_NAME = "Y Downloader"
-VERSION = "1.0"
+VERSION = "1.1"
 
 # ---------- helpers ----------
 def default_download_dir():
@@ -39,8 +41,100 @@ def find_ffmpeg():
     except Exception:
         pass
     # সিস্টেমে থাকলে
-    from shutil import which
     return which("ffmpeg")
+
+def find_js_runtime():
+    """YouTube-এর JS challenge সমাধানে Deno (সেরা) বা Node 22+ লাগে।
+    বান্ডল করা deno.exe (PyInstaller _MEIPASS / exe-র পাশে) আগে খোঁজে,
+    তারপর PATH, তারপর Windows-এর চেনা জায়গা। ফেরত: (নাম, পথ) বা (None, None)"""
+    names = {"deno": ["deno.exe", "deno"], "node": ["node.exe", "node"]}
+    search_dirs = []
+    if getattr(sys, "_MEIPASS", None):
+        search_dirs.append(sys._MEIPASS)
+    try:
+        search_dirs.append(os.path.dirname(os.path.abspath(sys.argv[0])))
+    except Exception:
+        pass
+    search_dirs.append(os.path.dirname(os.path.abspath(__file__)))
+    for runtime in ("deno", "node"):
+        for d in search_dirs:
+            for n in names[runtime]:
+                p = os.path.join(d, n)
+                if os.path.isfile(p):
+                    return runtime, p
+        p = which(runtime)
+        if p:
+            return runtime, p
+    if sys.platform.startswith("win"):
+        home = os.path.expanduser("~")
+        candidates = [
+            ("deno", os.path.join(home, ".deno", "bin", "deno.exe")),
+            ("node", r"C:\Program Files\nodejs\node.exe"),
+            ("node", os.path.join(home, "AppData", "Local", "Programs",
+                                  "nodejs", "node.exe")),
+        ]
+        for runtime, p in candidates:
+            if os.path.isfile(p):
+                return runtime, p
+    return None, None
+
+def impersonate_target():
+    """curl_cffi থাকলে আসল Chrome-এর মতো TLS fingerprint — YouTube
+    মাঝপথে সংযোগ কেটে দেওয়া (Remote end closed) কমায়।"""
+    try:
+        import curl_cffi  # noqa: F401
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+        return ImpersonateTarget.from_str("chrome")
+    except Exception:
+        return None
+
+# কোন ভুলে আবার চেষ্টা করলে লাভ আছে
+_RETRYABLE = ("remote end closed", "unable to download api page",
+              "unable to download webpage", "connection reset",
+              "connection aborted", "timed out", "timeout", "eof occurred",
+              "403", "429", "sign in to confirm", "not a bot",
+              "page needs to be reloaded", "requested format is not available",
+              "no video formats", "http error 5", "temporary failure",
+              "name or service not known", "getaddrinfo failed")
+
+def is_retryable(msg):
+    m = (msg or "").lower()
+    return any(k in m for k in _RETRYABLE)
+
+def friendly_error(msg, browser="none"):
+    """কাঁচা ইংরেজি error-এর বদলে বাংলায় কারণ + করণীয়"""
+    m = (msg or "").lower()
+    if "remote end closed" in m or "unable to download api page" in m \
+            or "connection reset" in m or "connection aborted" in m:
+        return ("YouTube মাঝপথে সংযোগ কেটে দিয়েছে। ৩ বার চেষ্টা করেও হয়নি — "
+                "আবার Download চাপুন, না হলে উপরে 🍪 ব্রাউজার লগইনে Chrome/Edge "
+                "বেছে চেষ্টা করুন। VPN থাকলে বন্ধ করে দেখুন।")
+    if "sign in to confirm" in m or "not a bot" in m or "captcha" in m:
+        return ("YouTube বট-চেক দিচ্ছে। উপরে 🍪 ব্রাউজার লগইনে Chrome/Edge বেছে "
+                "আবার চেষ্টা করুন (ওই ব্রাউজারে YouTube-এ লগইন থাকতে হবে)।")
+    if "could not copy" in m or "cookie database" in m or "dpapi" in m \
+            or "failed to decrypt" in m:
+        return (f"{browser.title()} খোলা থাকায় ওর কুকি পড়া যাচ্ছে না। "
+                f"{browser.title()} পুরো বন্ধ করে আবার চেষ্টা করুন, "
+                "অথবা Edge/Firefox বেছে নিন।")
+    if "403" in m:
+        return ("YouTube এই অনুরোধ আটকে দিয়েছে (403)। 🍪 ব্রাউজার লগইন বেছে "
+                "আবার চেষ্টা করুন, অথবা একটু পরে চেষ্টা করুন।")
+    if "429" in m:
+        return "অনেক বেশি অনুরোধ গেছে (429) — কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
+    if "private video" in m or "video unavailable" in m or "removed" in m:
+        return "ভিডিওটা প্রাইভেট/মুছে ফেলা/পাওয়া যাচ্ছে না — লিংকটা ব্রাউজারে খুলে দেখুন।"
+    if "age" in m and ("confirm" in m or "restricted" in m or "sign in" in m):
+        return "বয়স-সীমাবদ্ধ ভিডিও — 🍪 ব্রাউজার লগইন (লগইন করা Chrome/Edge) বেছে চেষ্টা করুন।"
+    if "requested format is not available" in m or "no video formats" in m:
+        return ("এই কোয়ালিটির ফরম্যাট পাওয়া যাচ্ছে না — Quality 'Best' রেখে "
+                "আবার চেষ্টা করুন।")
+    if "unsupported url" in m or "is not a valid url" in m:
+        return "এই লিংকটা সাপোর্ট করে না — সরাসরি ভিডিওর লিংক দিন (চ্যানেল/পেজের লিংক নয়)।"
+    if "timed out" in m or "timeout" in m or "getaddrinfo" in m \
+            or "temporary failure" in m:
+        return "ইন্টারনেট সংযোগে সমস্যা — নেট চেক করে আবার চেষ্টা করুন।"
+    return (msg or "অজানা সমস্যা")[:220]
 
 def human(n):
     if not n:
@@ -71,12 +165,13 @@ def format_selector(quality, h264, has_ffmpeg):
 
 
 class DownloadJob:
-    def __init__(self, url, quality, h264, playlist, outdir):
+    def __init__(self, url, quality, h264, playlist, outdir, browser="none"):
         self.url = url
         self.quality = quality
         self.h264 = h264
         self.playlist = playlist
         self.outdir = outdir
+        self.browser = browser or "none"   # none/chrome/edge/firefox (cookies)
         self.title = url
         self.status = "অপেক্ষায়"      # অপেক্ষায়/চলছে/থামানো/শেষ/ভুল
         self.percent = 0.0
@@ -84,16 +179,76 @@ class DownloadJob:
         self.eta = ""
         self.size = ""
         self.error = ""
+        self.attempt = 0
         self.pause_flag = threading.Event()
         self.cancel_flag = threading.Event()
         self.row = None  # UI row widgets dict
 
+
+# আবার চেষ্টার কৌশল: ১) স্বাভাবিক+impersonate  ২) অন্য player client
+# ৩) আরেক client সেট, impersonate ছাড়া (কিছু নেটে ওটাই চলে)
+_STRATEGIES = [
+    {"clients": None, "impersonate": True},
+    {"clients": ["web_safari", "mweb", "tv", "web_embedded"], "impersonate": True},
+    {"clients": ["tv", "web_embedded", "android_vr", "web"], "impersonate": False},
+]
 
 class Downloader:
     """yt-dlp engine — UI ছাড়াও টেস্ট করা যায়"""
     def __init__(self, on_update=None):
         self.on_update = on_update or (lambda job: None)
         self.ffmpeg = find_ffmpeg()
+        self.js_runtime, self.js_path = find_js_runtime()
+
+    def build_opts(self, job, hook, attempt):
+        strat = _STRATEGIES[min(attempt, len(_STRATEGIES) - 1)]
+        opts = {
+            "format": format_selector(job.quality, job.h264, bool(self.ffmpeg)),
+            "outtmpl": os.path.join(job.outdir, "%(title).150B [%(id)s].%(ext)s"),
+            "noplaylist": not job.playlist,
+            "continuedl": True,          # pause-এর পর resume এখান থেকে
+            "progress_hooks": [hook],
+            "quiet": True,
+            "no_warnings": True,
+            # --- সংযোগ কেটে যাওয়া / Remote end closed-এর বিরুদ্ধে ---
+            "retries": 10,
+            "fragment_retries": 10,
+            "extractor_retries": 5,
+            "file_access_retries": 3,
+            "socket_timeout": 30,
+            "force_ipv4": True,          # কিছু নেটে IPv6-তে YouTube আটকায়
+            "sleep_interval_requests": 1,
+            "concurrent_fragment_downloads": 2,
+            "geo_bypass": True,
+            "http_headers": {
+                "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                               "AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/131.0.0.0 Safari/537.36"),
+                "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
+            },
+        }
+        if strat["impersonate"]:
+            target = impersonate_target()
+            if target is not None:
+                opts["impersonate"] = target
+        if strat["clients"]:
+            opts["extractor_args"] = {"youtube": {"player_client": strat["clients"]}}
+        if self.js_runtime:
+            opts["js_runtimes"] = {self.js_runtime: {"path": self.js_path}}
+            opts["remote_components"] = ["ejs:github"]
+        if job.browser and job.browser != "none":
+            # Sir নিজে বেছে দিলে তবেই ব্রাউজারের কুকি পড়া হয়
+            opts["cookiesfrombrowser"] = (job.browser,)
+        if self.ffmpeg:
+            opts["ffmpeg_location"] = self.ffmpeg
+            opts["merge_output_format"] = "mp4"
+            if job.quality == "mp3":
+                opts["postprocessors"] = [{
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "192",
+                }]
+        return opts
 
     def run_job(self, job: DownloadJob):
         import yt_dlp
@@ -102,9 +257,7 @@ class Downloader:
         self.on_update(job)
 
         def hook(d):
-            if job.cancel_flag.is_set():
-                raise yt_dlp.utils.DownloadCancelled()
-            if job.pause_flag.is_set():
+            if job.cancel_flag.is_set() or job.pause_flag.is_set():
                 raise yt_dlp.utils.DownloadCancelled()
             if d.get("status") == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate")
@@ -124,52 +277,49 @@ class Downloader:
                 job.percent = 100.0
                 self.on_update(job)
 
-        opts = {
-            "format": format_selector(job.quality, job.h264, bool(self.ffmpeg)),
-            "outtmpl": os.path.join(job.outdir, "%(title).150B [%(id)s].%(ext)s"),
-            "noplaylist": not job.playlist,
-            "continuedl": True,          # pause-এর পর resume এখান থেকে
-            "progress_hooks": [hook],
-            "quiet": True,
-            "no_warnings": True,
-            "retries": 10,
-            "fragment_retries": 10,
-            "concurrent_fragment_downloads": 4,
-        }
-        if self.ffmpeg:
-            opts["ffmpeg_location"] = self.ffmpeg
-            opts["merge_output_format"] = "mp4"
-            if job.quality == "mp3":
-                opts["postprocessors"] = [{
-                    "key": "FFmpegExtractAudio",
-                    "preferredcodec": "mp3",
-                    "preferredquality": "192",
-                }]
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(job.url, download=False)
-                if info:
-                    if info.get("_type") == "playlist" and job.playlist:
-                        job.title = info.get("title") or job.url
-                    elif info.get("title"):
-                        job.title = info["title"]
-                    self.on_update(job)
-                ydl.download([job.url])
-            if job.pause_flag.is_set():
-                job.status = "থামানো"
-            elif job.cancel_flag.is_set():
-                job.status = "বাতিল"
-            else:
-                job.status = "শেষ ✅"
-                job.percent = 100.0
-        except Exception as e:
-            if job.pause_flag.is_set():
-                job.status = "থামানো"   # .part ফাইল থেকে resume হবে
-            elif job.cancel_flag.is_set():
-                job.status = "বাতিল"
-            else:
-                job.status = "ভুল ❌"
-                job.error = str(e)[:300]
+        last_error = ""
+        for attempt in range(3):          # অটো আবার চেষ্টা: মোট ৩ বার
+            if job.pause_flag.is_set() or job.cancel_flag.is_set():
+                break
+            job.attempt = attempt + 1
+            if attempt:
+                job.error = f"আবার চেষ্টা {attempt + 1}/৩…"
+                job.speed = ""; job.eta = ""
+                self.on_update(job)
+                time.sleep(3 * attempt)   # ৩সে, তারপর ৬সে বিরতি
+                if job.pause_flag.is_set() or job.cancel_flag.is_set():
+                    break
+            try:
+                opts = self.build_opts(job, hook, attempt)
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    # একবারেই তথ্য+ডাউনলোড (আগে দুইবার ডাকায় সংযোগ
+                    # কাটার সুযোগ দ্বিগুণ ছিল — সেটাই ছিল মূল বাগ)
+                    info = ydl.extract_info(job.url, download=True)
+                if info and info.get("title"):
+                    job.title = info["title"]
+                last_error = ""
+                break
+            except Exception as e:
+                if job.pause_flag.is_set() or job.cancel_flag.is_set():
+                    last_error = ""
+                    break
+                last_error = str(e)
+                if not is_retryable(last_error):
+                    break
+
+        if job.pause_flag.is_set():
+            job.status = "থামানো"   # .part ফাইল থেকে resume হবে
+            job.error = ""
+        elif job.cancel_flag.is_set():
+            job.status = "বাতিল"
+            job.error = ""
+        elif last_error:
+            job.status = "ভুল ❌"
+            job.error = friendly_error(last_error, job.browser)
+        else:
+            job.status = "শেষ ✅"
+            job.percent = 100.0
+            job.error = ""
         self.on_update(job)
         return job
 
@@ -275,6 +425,9 @@ class App:
         self.quality = tk.StringVar(value="best")
         self.h264 = tk.BooleanVar(value=True)
         self.playlist = tk.BooleanVar(value=False)
+        self.browser_options = {"বন্ধ (কুকি নয়)": "none", "Chrome": "chrome",
+                                "Edge": "edge", "Firefox": "firefox"}
+        self.browser_label = tk.StringVar(value="বন্ধ (কুকি নয়)")
         self._build()
         for _ in range(2):  # একসাথে ২টা ডাউনলোড
             threading.Thread(target=self._worker, daemon=True).start()
@@ -376,6 +529,26 @@ class App:
         tk.Label(f, text="YouTube · Facebook · Instagram · TikTok · X · Vimeo · +1000 সাইট",
                  bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
 
+        crow = tk.Frame(f, bg=BG); crow.pack(fill="x", pady=(8, 0))
+        tk.Label(crow, text="🍪 ব্রাউজার লগইন:", bg=BG, fg=TXT,
+                 font=("Segoe UI", 10, "bold")).pack(side="left")
+        menu = tk.OptionMenu(crow, self.browser_label, *self.browser_options.keys())
+        menu.configure(bg=CARD, fg=TXT, bd=0, activebackground=ACC,
+                       activeforeground="white", highlightthickness=0,
+                       font=("Segoe UI", 10), padx=10)
+        menu["menu"].configure(bg=CARD, fg=TXT, activebackground=ACC)
+        menu.pack(side="left", padx=8)
+        tk.Label(crow, text="YouTube আটকালে Chrome/Edge বেছে আবার চেষ্টা করুন "
+                            "(ওই ব্রাউজারে লগইন থাকতে হবে; Chrome বন্ধ রাখলে ভালো)",
+                 bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(side="left")
+        js = self.engine.js_runtime
+        tk.Label(f, text=("✅ YouTube ইঞ্জিন তৈরি (JS runtime: " + js + ")"
+                          if js else
+                          "⚠️ JS runtime (Deno/Node) পাওয়া যায়নি — কিছু ভিডিওর "
+                          "কোয়ালিটি কম আসতে পারে"),
+                 bg=BG, fg=GREEN if js else AMBER,
+                 font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
+
         head = tk.Frame(f, bg=BG); head.pack(fill="x", pady=(16, 6))
         tk.Label(head, text="Downloads", bg=BG, fg=TXT,
                  font=("Segoe UI", 14, "bold")).pack(side="left")
@@ -474,7 +647,9 @@ class App:
             self.empty.destroy()
         for u in urls:
             job = DownloadJob(u, self.quality.get(), self.h264.get(),
-                              self.playlist.get(), self.outdir.get())
+                              self.playlist.get(), self.outdir.get(),
+                              browser=self.browser_options.get(
+                                  self.browser_label.get(), "none"))
             self.jobs.append(job)
             self._make_row(job)
             self.job_queue.put(job)
@@ -524,7 +699,8 @@ class App:
                          font=("Segoe UI", 10, "bold"))
         title.pack(fill="x")
         info = tk.Label(mid, text=f"{site_of(job.url)} · অপেক্ষায়…", bg=CARD, fg=MUT,
-                        anchor="w", font=("Segoe UI", 9))
+                        anchor="w", justify="left", wraplength=560,
+                        font=("Segoe UI", 9))
         info.pack(fill="x", pady=(1, 5))
         bar = GradientBar(mid); bar.pack(fill="x", padx=(0, 12))
         right = tk.Frame(card, bg=CARD); right.pack(side="right", padx=10, pady=8)
@@ -551,7 +727,7 @@ class App:
         if job.size: parts.append(job.size)
         if job.speed: parts.append("↓ " + job.speed)
         if job.eta: parts.append(job.eta)
-        if job.error: parts.append(job.error[:100])
+        if job.error: parts.append(job.error[:240])
         r["info"].configure(text="  ·  ".join(parts))
         r["bar"].set(job.percent)
         st = job.status
