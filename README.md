@@ -1,0 +1,45 @@
+# Y Downloader — Windows অ্যাপ
+
+ডার্ক বাংলা UI, Video + Torrent ট্যাব, bulk queue, pause/resume।
+ইঞ্জিন: **yt-dlp** (YouTube, Facebook, Instagram, TikTok, X, Vimeo + ১০০০+ সাইট)।
+ডাউনলোড হয় আপনার নিজের কম্পিউটারের ইন্টারনেটে — তাই সার্ভারের মতো ব্লক খায় না।
+
+## কী কী আছে
+- লিংক paste → Download (অনেক লিংক হলে প্রতি লাইনে একটা, একসাথে ২টা চলবে, বাকি লাইনে)
+- Quality: Best / 1080p / 720p / 480p / MP3
+- এডিটিং-উপযোগী H.264 অপশন (Premiere/After Effects-এ সরাসরি চলবে)
+- পুরো playlist অপশন
+- Progress bar, speed, বাকি সময়, Pause/Resume (থামানো জায়গা থেকে আবার শুরু), বাতিল
+- ফাইল যাবে: `Downloads\Y Downloader` ফোল্ডারে (⚙️ দিয়ে বদলানো যায়)
+- Torrent ট্যাব: magnet link (libtorrent ইনস্টল থাকলে)
+
+## চালানোর উপায় (২টা)
+
+### উপায় ১ — সরাসরি চালান (সহজ)
+1. এই ফোল্ডারের **`run.bat`** ডাবল-ক্লিক করুন। ব্যস!
+   Python না থাকলে run.bat নিজেই (winget দিয়ে) ইনস্টল করে নেবে।
+   winget না থাকলে https://www.python.org/downloads/ থেকে ইনস্টল করুন
+   (ইনস্টলের সময় **"Add python.exe to PATH"** টিক দিন), তারপর আবার run.bat চালান।
+
+### উপায় ২ — আসল .exe বানান (একবার, তারপর Python ছাড়াই চলবে)
+1. Python ইনস্টল থাকতে হবে (উপরে যেমন বলা)
+2. **`build.bat`** ডাবল-ক্লিক করুন, ৩-৫ মিনিট অপেক্ষা
+3. তৈরি হবে: **`dist\Y Downloader.exe`** — এই এক ফাইল যেকোনো Windows PC-তে চলবে
+
+> কেন .exe সরাসরি দেওয়া হয়নি? Muse-এর কম্পিউটার Linux — PyInstaller দিয়ে
+> Linux থেকে Windows .exe বানানো যায় না। তাই build.bat দিয়ে আপনার
+> Windows-এই এক ক্লিকে বানিয়ে নেওয়ার ব্যবস্থা দেওয়া হয়েছে।
+> বিকল্প: এই ফোল্ডার GitHub-এ তুললে `.github/workflows/build-windows.yml`
+> নিজে নিজে Windows সার্ভারে .exe বানিয়ে দেবে (Actions ট্যাব থেকে ডাউনলোড)।
+
+## Torrent চালু করতে (ঐচ্ছিক)
+```
+pip install libtorrent
+```
+তারপর অ্যাপ আবার খুলুন।
+
+## সমস্যা হলে
+- **YouTube আটকালে:** yt-dlp আপডেট করুন — `pip install -U yt-dlp`
+  (run.bat প্রতিবার নিজেই আপডেট করে নেয়)
+- **Windows Defender সতর্কতা:** নিজে বানানো .exe-তে "More info → Run anyway" দিন
+- শুধু নিজের/অনুমতি আছে এমন কনটেন্ট ডাউনলোড করুন
