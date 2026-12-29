@@ -1,0 +1,22 @@
+name: Build Y Downloader Windows EXE
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install --upgrade yt-dlp imageio-ffmpeg pyinstaller
+      - name: Build EXE
+        run: pyinstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all imageio_ffmpeg y_downloader.py
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Y-Downloader-Windows
+          path: dist/Y Downloader.exe
