@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Y Downloader — Windows Desktop App
+VideoNamai — Windows Desktop App
 Python + yt-dlp | Dark Bangla UI | Bulk queue | Pause/Resume (continue)
 Video: YouTube, Facebook, Instagram, TikTok, X, Vimeo + 1000+ sites (yt-dlp)
 Torrent: magnet link (libtorrent থাকলে; না থাকলে মেসেজ দেখাবে)
@@ -22,13 +22,13 @@ try:
 except Exception:
     tk = None
 
-APP_NAME = "Y Downloader"
+APP_NAME = "VideoNamai"
 VERSION = "1.3"
 
 # ---------- helpers ----------
 def default_download_dir():
     home = os.path.expanduser("~")
-    d = os.path.join(home, "Downloads", "Y Downloader")
+    d = os.path.join(home, "Downloads", "VideoNamai")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -92,7 +92,7 @@ def impersonate_target():
 
 def app_data_dir():
     base=os.environ.get("APPDATA") or os.path.expanduser("~")
-    d=os.path.join(base,"Y Downloader"); os.makedirs(d,exist_ok=True); return d
+    d=os.path.join(base,"VideoNamai"); os.makedirs(d,exist_ok=True); return d
 def cookies_file_path():
     return os.path.join(app_data_dir(),"cookies.txt")
 def find_bgutil_home():
@@ -145,7 +145,7 @@ def test_connection():
                     data=ss.recv(200).decode("iso-8859-1","replace").splitlines()
                     out.append(f"HTTPS {host}: {data[0] if data else 'EMPTY RESPONSE'} issuer={issuer.get('organizationName') or issuer.get('commonName')}")
         except Exception as e: out.append(f"HTTPS {host}: FAIL {type(e).__name__}: {e}")
-    out.append("Tip: HTTPS EMPTY/FAIL hole VPN/proxy bondho, antivirus HTTPS/SSL scanning-e Y Downloader allow korun.")
+    out.append("Tip: HTTPS EMPTY/FAIL hole VPN/proxy bondho, antivirus HTTPS/SSL scanning-e VideoNamai allow korun.")
     txt="\n".join(out); log_line("TEST\n"+txt); return txt
 
 # কোন ভুলে আবার চেষ্টা করলে লাভ আছে
@@ -169,7 +169,7 @@ def friendly_error(msg, browser="none"):
     if "remote end closed" in m or "unable to download api page" in m \
             or "connection reset" in m or "connection aborted" in m:
         return ("YouTube মাঝপথে সংযোগ কেটে দিয়েছে। VPN থাকলে বন্ধ করুন, "
-                "অ্যান্টিভাইরাসের HTTPS/SSL scanning-এ Y Downloader allow করুন, "
+                "অ্যান্টিভাইরাসের HTTPS/SSL scanning-এ VideoNamai allow করুন, "
                 "তারপর আবার Download চাপুন। তবু না হলে ফোনের hotspot দিয়ে "
                 "একবার দেখুন — চললে সমস্যা আপনার নেটে।")
     if "sign in to confirm" in m or "not a bot" in m or "captcha" in m:
@@ -533,7 +533,7 @@ class App:
             head.create_oval(18, 14, 54, 50, fill=ACC, outline="", tags="ht")
             head.create_text(36, 32, text="⬇", fill="white",
                              font=("Segoe UI", 17, "bold"), tags="ht")
-            head.create_text(66, 24, anchor="w", text="Y Downloader", fill=TXT,
+            head.create_text(66, 24, anchor="w", text="VideoNamai", fill=TXT,
                              font=("Segoe UI", 16, "bold"), tags="ht")
             head.create_text(66, 45, anchor="w",
                              text="সব ভিডিও ডাউনলোডার", fill=MUT,
