@@ -14,10 +14,9 @@ import queue
 import subprocess
 import traceback
 import socket, ssl, datetime, shutil
-import re, html as _html
+import re
 import hashlib
 import urllib.request, urllib.error
-from urllib.parse import urlparse, urljoin, unquote
 from shutil import which
 
 try:
@@ -27,7 +26,7 @@ except Exception:
     tk = None
 
 APP_NAME = "VideoNamai"
-VERSION = "1.7"
+VERSION = "1.9"
 
 # ---------- helpers ----------
 def default_download_dir():
@@ -232,66 +231,15 @@ def format_selector(quality, h264, has_ffmpeg):
         return "best[ext=mp4]/best"
 
 
-# ---------- ছবি ডাউনলোড (সরাসরি লিংক / পেজের og:image) ----------
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
-_MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
-             "image/gif": ".gif", "image/bmp": ".bmp", "image/avif": ".avif",
-             "image/svg+xml": ".svg"}
+# ---------- HTTP (thumbnail-এর জন্য) ----------
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-
-def is_direct_image_url(url):
-    try:
-        return os.path.splitext(urlparse(url).path)[1].lower() in IMAGE_EXTS
-    except Exception:
-        return False
 
 def _http_get(url, timeout=30):
     req = urllib.request.Request(url, headers={
         "User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
         "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8"})
     return urllib.request.urlopen(req, timeout=timeout)
-
-def find_og_image(page_url):
-    """পেজের HTML থেকে og:image / twitter:image বের করে (না পেলে None)।
-    শুধু প্রকাশ্যে দেখা যায় এমন পেজে কাজ করে — লগইন-বন্ধ পেজে নয়।"""
-    with _http_get(page_url) as r:
-        ctype = (r.headers.get_content_type() or "").lower()
-        if ctype.startswith("image/"):
-            return page_url
-        raw = r.read(2 * 1024 * 1024)
-        final_url = r.geturl()
-    text = raw.decode("utf-8", "ignore")
-    found = {}
-    for tag in re.findall(r"<meta[^>]+>", text, re.I):
-        key_m = re.search(r'(?:property|name)\s*=\s*["\']([^"\']+)["\']', tag, re.I)
-        val_m = re.search(r'content\s*=\s*["\']([^"\']+)["\']', tag, re.I)
-        if key_m and val_m:
-            found.setdefault(key_m.group(1).strip().lower(),
-                             _html.unescape(val_m.group(1).strip()))
-    for key in ("og:image:secure_url", "og:image", "twitter:image",
-                "twitter:image:src"):
-        if found.get(key):
-            return urljoin(final_url, found[key])
-    return None
-
-def _image_filename(url, ctype):
-    name = unquote(os.path.basename(urlparse(url).path)) or "image"
-    name = re.sub(r'[\\/:*?"<>|]+', " ", name).strip() or "image"
-    stem, ext = os.path.splitext(name)
-    if ext.lower() not in IMAGE_EXTS and ext.lower() != ".svg":
-        ext = _MIME_EXT.get((ctype or "").lower(), ".jpg")
-        name = (stem or "image") + ext
-    return name[:120]
-
-def _unique_path(outdir, name):
-    stem, ext = os.path.splitext(name)
-    path = os.path.join(outdir, name)
-    n = 1
-    while os.path.exists(path):
-        path = os.path.join(outdir, f"{stem} ({n}){ext}")
-        n += 1
-    return path
 
 
 # ---------- thumbnail ----------
@@ -358,21 +306,6 @@ def fetch_thumbnail(job, on_update=None):
             log_line(f"THUMB FAIL {url} :: {e}")
         finally:
             job._thumb_fetching = False
-    threading.Thread(target=work, daemon=True).start()
-
-def thumb_from_file(job, path, on_update=None):
-    """নামানো ছবি ফাইল থেকেই thumbnail বানায় (image job-এর জন্য)।"""
-    if not path or not os.path.isfile(path):
-        return
-    def work():
-        try:
-            dest = _thumb_png_path("file:" + os.path.abspath(path))
-            if _make_thumb_png(path, dest):
-                job.thumb_path = dest
-                if on_update:
-                    on_update(job)
-        except Exception:
-            pass
     threading.Thread(target=work, daemon=True).start()
 
 class DownloadJob:
@@ -479,100 +412,10 @@ class Downloader:
                 }]
         return opts
 
-    def download_image(self, job, image_url=None):
-        """ছবি নামায় job.outdir-এ। image_url না দিলে job.url সরাসরি ছবি
-        হলে সেটাই, নাহলে পেজের og:image খোঁজে। সফল হলে True।"""
-        url = image_url or job.url
-        if not image_url and not is_direct_image_url(url):
-            job.error = "পেজে ছবি খোঁজা হচ্ছে…"
-            self.on_update(job)
-            url = find_og_image(url)
-            if not url:
-                raise Exception("এই পেজে ছবি (og:image) পাওয়া যায়নি — "
-                                "সরাসরি ছবির লিংক দিন।")
-        os.makedirs(job.outdir, exist_ok=True)
-        with _http_get(url) as r:
-            ctype = (r.headers.get_content_type() or "").lower()
-            if ctype and not ctype.startswith("image/") \
-                    and not is_direct_image_url(url):
-                raise Exception("লিংকটা ছবি নয় (লগইন লাগতে পারে) — "
-                                "সরাসরি ছবির লিংক দিন।")
-            if ctype == "text/html":
-                raise Exception("ছবির বদলে পেজ এসেছে (লগইন লাগতে পারে) — "
-                                "সরাসরি ছবির লিংক দিন।")
-            name = _image_filename(r.geturl(), ctype)
-            dest = _unique_path(job.outdir, name)
-            part = dest + ".part"
-            total = int(r.headers.get("Content-Length") or 0)
-            job.title = "🖼 " + name
-            job.error = ""
-            done = 0
-            try:
-                with open(part, "wb") as f:
-                    while True:
-                        if job.cancel_flag.is_set() or job.pause_flag.is_set():
-                            raise InterruptedError()
-                        chunk = r.read(65536)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        done += len(chunk)
-                        if total:
-                            job.percent = done * 100.0 / total
-                            job.size = f"{human(done)} / {human(total)}"
-                        else:
-                            job.size = human(done)
-                        self.on_update(job)
-            except BaseException:
-                try:
-                    os.remove(part)
-                except OSError:
-                    pass
-                raise
-        if done == 0:
-            try:
-                os.remove(part)
-            except OSError:
-                pass
-            raise Exception("খালি ফাইল এসেছে — লিংকটা চেক করুন।")
-        os.replace(part, dest)
-        job.filepath = dest
-        job.thumbnail_url = url
-        thumb_from_file(job, dest, self.on_update)
-        job.percent = 100.0
-        job.size = human(done)
-        log_line(f"IMAGE OK {url} -> {dest}")
-        return True
-
     def run_job(self, job: DownloadJob):
         job.status = "চলছে"
         job.error = ""
         self.on_update(job)
-
-        # ছবি: সরাসরি ছবির লিংক সবসময়; "Image" বেছে নিলে পেজের og:image
-        if is_direct_image_url(job.url) or job.quality == "image":
-            try:
-                yt = re.search(r"(?:youtube\.com/(?:watch\?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})", job.url)
-                if job.quality == "image" and yt and not is_direct_image_url(job.url):
-                    vid = yt.group(1)
-                    try:
-                        self.download_image(job, f"https://i.ytimg.com/vi/{vid}/maxresdefault.jpg")
-                    except urllib.error.HTTPError:
-                        self.download_image(job, f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
-                else:
-                    self.download_image(job)
-                job.status = "শেষ ✅"
-                job.error = ""
-            except InterruptedError:
-                job.status = "থামানো" if job.pause_flag.is_set() else "বাতিল"
-                job.error = ""
-            except Exception as e:
-                job.status = "ভুল ❌"
-                job.error = friendly_error(str(e), job.browser) \
-                    if "og:image" not in str(e) and "ছবি" not in str(e) else str(e)[:220]
-                log_line(f"IMAGE FAIL {job.url} :: {e}")
-            self.on_update(job)
-            return job
 
         import yt_dlp
 
@@ -663,17 +506,8 @@ class Downloader:
             job.status = "বাতিল"
             job.error = ""
         elif last_error:
-            # ভিডিও না মিললে পেজের ছবি (og:image) নামিয়ে দেওয়ার চেষ্টা —
-            # যেমন ছবির পোস্টের লিংক দিলে
-            try:
-                job.error = "ভিডিও মেলেনি, পেজের ছবি খোঁজা হচ্ছে…"
-                self.on_update(job)
-                self.download_image(job)
-                job.status = "শেষ ✅"
-                job.error = ""
-            except Exception:
-                job.status = "ভুল ❌"
-                job.error = friendly_error(last_error, job.browser)
+            job.status = "ভুল ❌"
+            job.error = friendly_error(last_error, job.browser)
         else:
             job.status = "শেষ ✅"
             job.percent = 100.0
@@ -708,7 +542,7 @@ def run_torrent(magnet, outdir, on_progress, stop_flag):
 
 
 # ================= UI (VideoNamai — reference design) =================
-# Left dark-blue sidebar + light main area, big green Download Now.
+# Left dark-blue sidebar + light main area, green Download Now.
 NAVY = "#03245e"; NAVY2 = "#0a3d8f"; BLUE = "#0b6bff"; BLUE_D = "#0a4fb8"
 MAIN_BG = "#eef6ff"; CARD = "#ffffff"; LINE = "#d3e2f5"; LINE2 = "#b9d2f2"
 TXT = "#10233f"; MUT = "#5b6b82"; GREEN = "#22c40e"; GREEN_D = "#0da30a"
@@ -1251,13 +1085,12 @@ class App:
         self.main = tk.Frame(self.root, bg=MAIN_BG)
         self.main.grid(row=0, column=1, sticky="nsew")
         self.pages = {}
-        for name in ("home", "history", "image", "settings", "about"):
+        for name in ("home", "history", "settings", "about"):
             page = tk.Frame(self.main, bg=MAIN_BG)
             page.place(relwidth=1, relheight=1)
             self.pages[name] = page
         self._build_home(self.pages["home"])
         self._build_history(self.pages["history"])
-        self._build_image(self.pages["image"])
         self._build_settings(self.pages["settings"])
         self._build_about(self.pages["about"])
         self._build_statusbar()
@@ -1271,7 +1104,6 @@ class App:
         self.nav_btns = {}
         for key, label in [("home", "⌂    Home"),
                            ("history", "⬇    Download History"),
-                           ("image", "🖼    Image Downloader"),
                            ("settings", "⚙    Settings"),
                            ("about", "ⓘ    About")]:
             b = RBtn(bar, 228, 50, label, lambda k=key: self.show_page(k),
@@ -1312,7 +1144,7 @@ class App:
                        font=(FONT, 24, "bold"), tags="bg")
         cv.create_text(w/2, 204, text="Download • Watch • Enjoy", fill="#d7e7ff",
                        font=(FONT, 10, "italic"), tags="bg")
-        for i, key in enumerate(("home", "history", "image", "settings", "about")):
+        for i, key in enumerate(("home", "history", "settings", "about")):
             cv.create_window(w/2, 262+i*62, window=self.nav_btns[key], tags="bg")
         cv.create_text(58, h-132, anchor="w", text="Your Favorite", fill="white",
                        font=(FONT, 16, "bold italic"), angle=9, tags="bg")
@@ -1408,20 +1240,20 @@ class App:
             self.q_btns[val] = b
         self.set_quality("best")
 
-        dl = tk.Frame(left, bg=MAIN_BG); dl.pack(pady=(12, 4))
+        dl = tk.Frame(left, bg=MAIN_BG); dl.pack(pady=(8, 2))
         for side in ("left",):
-            sp = tk.Canvas(dl, width=44, height=64, bg=MAIN_BG, highlightthickness=0)
+            sp = tk.Canvas(dl, width=34, height=48, bg=MAIN_BG, highlightthickness=0)
             sp.pack(side=side)
-            for dy, ln in [(-16, 22), (0, 28), (16, 22)]:
-                sp.create_line(38, 32+dy, 38-ln, 32+dy*1.5, fill="#37c90f", width=5,
+            for dy, ln in [(-12, 16), (0, 21), (12, 16)]:
+                sp.create_line(29, 24+dy, 29-ln, 24+dy*1.5, fill="#37c90f", width=4,
                                capstyle="round")
-        RBtn(dl, 470, 66, "⬇    Download Now    ›", self.add_jobs, bg=GREEN,
-             font=(FONT, 23, "bold"), radius=33,
+        RBtn(dl, 340, 48, "⬇   Download Now   ›", self.add_jobs, bg=GREEN,
+             font=(FONT, 17, "bold"), radius=24,
              grad=("#4be01a", "#0da30a"), border="#0a8f08").pack(side="left", padx=8)
-        sp = tk.Canvas(dl, width=44, height=64, bg=MAIN_BG, highlightthickness=0)
+        sp = tk.Canvas(dl, width=34, height=48, bg=MAIN_BG, highlightthickness=0)
         sp.pack(side="left")
-        for dy, ln in [(-16, 22), (0, 28), (16, 22)]:
-            sp.create_line(6, 32+dy, 6+ln, 32+dy*1.5, fill="#37c90f", width=5,
+        for dy, ln in [(-12, 16), (0, 21), (12, 16)]:
+            sp.create_line(5, 24+dy, 5+ln, 24+dy*1.5, fill="#37c90f", width=4,
                            capstyle="round")
 
         # Quick Actions (right column, like the reference)
@@ -1430,10 +1262,6 @@ class App:
         tk.Label(qa, text="⚡ Quick Actions", bg=MAIN_BG, fg=TXT,
                  font=(FONT, 14, "bold")).pack(anchor="w", pady=(0, 8))
         cards = tk.Frame(qa, bg=MAIN_BG); cards.pack()
-        self.qa_image = RBtn(cards, 138, 158, "🖼", lambda: self.set_quality("image"),
-                             bg=CARD, fg=BLUE, font=(FONT, 30), sub="Download\nImages\n(All Photos)",
-                             sub_font=(FONT, 11, "bold"), radius=13, border=LINE2, icon_top=True)
-        self.qa_image.pack(side="left", padx=(0, 12))
         RBtn(cards, 138, 158, "🕘", lambda: self.show_page("history"),
              bg=CARD, fg=BLUE, font=(FONT, 30), sub="View\nHistory\n(Your Downloads)",
              sub_font=(FONT, 11, "bold"), radius=13, border=LINE2, icon_top=True).pack(side="left")
@@ -1474,14 +1302,14 @@ class App:
         # Download History card (home, like the reference)
         hcard = tk.Frame(body, bg=CARD, highlightbackground=LINE, highlightthickness=1)
         hcard.grid(row=2, column=0, columnspan=2, sticky="ew")
-        hhead = tk.Frame(hcard, bg=CARD); hhead.pack(fill="x", padx=16, pady=(10, 2))
+        hhead = tk.Frame(hcard, bg=CARD); hhead.pack(fill="x", padx=14, pady=(6, 0))
         tk.Label(hhead, text="🕘  Download History", bg=CARD, fg=TXT,
-                 font=(FONT, 14, "bold")).pack(side="left")
+                 font=(FONT, 12, "bold")).pack(side="left")
         tk.Button(hhead, text="🗑 Clear All", bg=CARD, fg=MUT, bd=0,
-                  font=(FONT, 10), activebackground=CARD,
+                  font=(FONT, 9), activebackground=CARD,
                   command=self.clear_done).pack(side="right")
         self.home_history = tk.Frame(hcard, bg=CARD)
-        self.home_history.pack(fill="x", padx=14, pady=(2, 10))
+        self.home_history.pack(fill="x", padx=14, pady=(0, 6))
         self._refresh_home_history()
 
     def _refresh_home_history(self):
@@ -1489,31 +1317,31 @@ class App:
             return
         for child in self.home_history.winfo_children():
             child.destroy()
-        done = [j for j in reversed(self.jobs) if j.status.startswith("শেষ")][:3]
+        done = [j for j in reversed(self.jobs) if j.status.startswith("শেষ")][:2]
         if not done:
             tk.Label(self.home_history, text="শেষ হওয়া ডাউনলোড এখানে দেখাবে।",
-                     bg=CARD, fg=MUT, font=(FONT, 10)).pack(anchor="w", pady=8)
+                     bg=CARD, fg=MUT, font=(FONT, 9)).pack(anchor="w", pady=3)
             return
         for job in done:
             row = tk.Frame(self.home_history, bg=CARD)
-            row.pack(fill="x", pady=3)
-            img = self._thumb_photo(job, 100, 48)
+            row.pack(fill="x", pady=2)
+            img = self._thumb_photo(job, 72, 34)
             if img is not None:
                 lbl = tk.Label(row, image=img, bg=CARD, bd=0)
                 lbl._img = img
                 lbl.pack(side="left")
                 lbl.bind("<Button-1>", lambda e, j=job: self.play_job(j))
             else:
-                tk.Label(row, text="🎬", bg="#e8f2fd", font=(FONT, 13),
+                tk.Label(row, text="🎬", bg="#e8f2fd", font=(FONT, 11),
                          width=4).pack(side="left")
             tk.Label(row, text=job.title[:64], bg=CARD, fg=TXT, anchor="w",
-                     font=(FONT, 11)).pack(side="left", padx=10)
+                     font=(FONT, 10)).pack(side="left", padx=8)
             tk.Label(row, text=f"✅ Downloaded" + (f" • {job.size}" if job.size else ""),
-                     bg=CARD, fg=MUT, font=(FONT, 10)).pack(side="left", padx=16)
-            RBtn(row, 38, 30, "▶", lambda j=job: self.play_job(j), bg=CARD, fg=NAVY,
-                 font=(FONT, 11), radius=7, border=LINE, parent_bg=CARD).pack(side="right", padx=4)
-            RBtn(row, 38, 30, "📁", self.open_folder, bg=CARD, fg=NAVY,
-                 font=(FONT, 11), radius=7, border=LINE, parent_bg=CARD).pack(side="right", padx=4)
+                     bg=CARD, fg=MUT, font=(FONT, 9)).pack(side="left", padx=12)
+            RBtn(row, 32, 26, "▶", lambda j=job: self.play_job(j), bg=CARD, fg=NAVY,
+                 font=(FONT, 10), radius=6, border=LINE, parent_bg=CARD).pack(side="right", padx=3)
+            RBtn(row, 32, 26, "📁", self.open_folder, bg=CARD, fg=NAVY,
+                 font=(FONT, 10), radius=6, border=LINE, parent_bg=CARD).pack(side="right", padx=3)
 
     def _draw_banner(self, cv):
         w, h = cv.winfo_width(), 168
@@ -1620,17 +1448,6 @@ class App:
             tk.Label(row, text=f"{job.status} · {job.size or site_of(job.url)}",
                      bg=CARD, fg=MUT, font=(FONT, 9)).pack(side="right")
 
-    def _build_image(self, f):
-        self._page_title(f, "🖼  Image Downloader",
-                         "ছবির সরাসরি লিংক (.jpg / .png / .webp) দিলে ছবি নামবে। "
-                         "পেজের লিংক দিলে পেজের মূল ছবি (og:image) নামবে, "
-                         "YouTube লিংকে ভিডিওর thumbnail নামবে। "
-                         "লগইন লাগে এমন পেজের ছবি নামবে না।")
-        btns = tk.Frame(f, bg=MAIN_BG); btns.pack(anchor="w", padx=26, pady=16)
-        RBtn(btns, 300, 50, "🖼  Image mode চালু করুন",
-             lambda: (self.set_quality("image"), self.show_page("home")),
-             bg=GREEN, radius=12).pack(side="left")
-
     def _build_settings(self, f):
         self._page_title(f, "⚙  Settings")
         card = tk.Frame(f, bg=CARD, highlightbackground=LINE, highlightthickness=1)
@@ -1663,7 +1480,7 @@ class App:
                  wraplength=760,
                  text=(f"VideoNamai v{VERSION} — Download • Watch • Enjoy\n\n"
                        "YouTube, Facebook, Instagram, TikTok, X, Vimeo সহ ১০০০+ সাইটের "
-                       "ভিডিও ও ছবি নামানো যায়। Best / 1080p / 720p / 480p / MP3 / Image "
+                       "ভিডিও নামানো যায়। Best / 1080p / 720p / 480p / MP3 "
                        "কোয়ালিটি, একসাথে ২টা ডাউনলোড, pause/resume, bulk লিংক।\n\n"
                        "শুধু নিজের বা অনুমতি পাওয়া ভিডিও নামান।")).pack(
                            anchor="w", padx=26, pady=10)
@@ -1675,7 +1492,7 @@ class App:
             if val == v:
                 b.set_colors(BLUE, "white"); b.grad=("#1e90ff", "#0b5cff"); b._draw()
             else:
-                b.set_colors(CARD, TXT, border=LINE2)
+                b.grad = None; b.set_colors(CARD, TXT, border=LINE2)
 
     def paste(self):
         try:
@@ -1834,12 +1651,15 @@ class App:
         tk.Button(btns, text="📁", bg=CARD, fg=TXT, bd=1, relief="solid",
                   font=(FONT, 9), activebackground=SKY,
                   command=self.open_folder).pack(side="left", padx=4)
-        tk.Button(btns, text="✕ Cancel", bg=CARD, fg=RED, bd=1, relief="solid",
-                  font=(FONT, 9), activebackground="#ffe3e3",
-                  command=lambda j=job: self.cancel(j)).pack(side="left")
+        cancel_btn = tk.Button(btns, text="✕ Cancel", bg=CARD, fg=RED, bd=1,
+                               relief="solid", font=(FONT, 9),
+                               activebackground="#ffe3e3",
+                               command=lambda j=job: self.cancel(j))
+        cancel_btn.pack(side="left")
         job.row = {"frame": card, "title": title, "info": info,
                    "bar": bar, "pill": pill, "pause": pause_btn,
-                   "thumb": thumb, "play": play_btn, "thumb_shown": ""}
+                   "thumb": thumb, "play": play_btn, "cancel": cancel_btn,
+                   "thumb_shown": ""}
 
     def refresh_row(self, job):
         if not job.row or not job.row["frame"].winfo_exists():
@@ -1891,20 +1711,45 @@ class App:
             self.refresh_row(job)
             self.job_queue.put(job)
 
-    def cancel(self, job):
+    def _remove_job(self, job):
         job.cancel_flag.set()
-        if job.status in ("অপেক্ষায়", "থামানো"):
-            job.status = "বাতিল"; self.refresh_row(job)
+        if job in self.jobs:
+            self.jobs.remove(job)
+        if job.row and job.row["frame"].winfo_exists():
+            job.row["frame"].destroy()
+        job.row = None
+        if not self.jobs and (getattr(self, "empty", None) is None
+                              or not self.empty.winfo_exists()):
+            self.empty = tk.Label(
+                self.list_frame,
+                text="এখনো কিছু নেই — উপরে লিংক দিয়ে Download Now চাপুন 🎬",
+                bg=CARD, fg=MUT, font=(FONT, 11))
+            self.empty.pack(pady=26)
+
+    def cancel(self, job):
+        """Cancel সব অবস্থায় কাজ করে: চলমান/অপেক্ষমাণ থামে,
+        শেষ/ভুল হওয়া সারি মুছে যায়।"""
+        job.cancel_flag.set()
+        if job.status == "চলছে":
+            job.status = "বাতিল"
+            job.error = ""
+            self.refresh_row(job)
+            if job.row:
+                job.row["pause"].configure(state="disabled")
+                job.row["cancel"].configure(state="disabled")
+        else:
+            self._remove_job(job)
         self._update_counts()
+        if hasattr(self, "history_box"):
+            self._refresh_history()
 
     def clear_done(self):
+        """Clear All: চলমান ছাড়া সব (শেষ/ভুল/বাতিল/থামানো/অপেক্ষায়) মোছে।"""
         for job in list(self.jobs):
-            if job.status.startswith("শেষ") or job.status == "বাতিল":
-                if job.row and job.row["frame"].winfo_exists():
-                    job.row["frame"].destroy()
-                self.jobs.remove(job)
+            if job.status != "চলছে":
+                self._remove_job(job)
         self._update_counts()
-        if self.pages["history"].winfo_ismapped():
+        if hasattr(self, "history_box"):
             self._refresh_history()
 
     def _update_counts(self):
