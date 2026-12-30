@@ -59,3 +59,9 @@ pip install libtorrent
 - 5 strategies: mweb+PO-token, web_safari/visionos, tv/android_vr, default, mweb; proxy-env bypass + Connection: close on retries.
 - GitHub build bundles bgutil-ytdlp-pot-provider 2.0.2 script + Deno inside exe (PO token per video).
 - If still Remote end closed: run connection test, turn off VPN/proxy, allow app in antivirus HTTPS/SSL scanning, send log file.
+
+## v1.3
+- ব্রাউজার লগইনের ডিফল্ট এখন **বন্ধ (কুকি নয়)** — Chrome/Edge-এর কুকি Windows-এর app-bound encryption-এ আটকে যেত, সেটাই ডাউনলোড আটকানোর একটা কারণ ছিল।
+- কুকি পড়তে গিয়ে DPAPI/decrypt ভুল হলে অ্যাপ নিজে কুকি ছাড়া আবার চেষ্টা করে।
+- মাঝপথে সংযোগ কাটলে 10MB chunk + ধীরে ধীরে retry; Windows-নিরাপদ ফাইলের নাম; cache অ্যাপের নিজের ফোল্ডারে।
+- বট-চেক এলে শুধু cookies.txt ফাইল ব্যবহার করুন।

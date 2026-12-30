@@ -23,7 +23,7 @@ except Exception:
     tk = None
 
 APP_NAME = "Y Downloader"
-VERSION = "1.2"
+VERSION = "1.3"
 
 # ---------- helpers ----------
 def default_download_dir():
@@ -155,7 +155,9 @@ _RETRYABLE = ("remote end closed", "unable to download api page",
               "403", "429", "sign in to confirm", "not a bot",
               "page needs to be reloaded", "requested format is not available",
               "no video formats", "http error 5", "temporary failure",
-              "name or service not known", "getaddrinfo failed")
+              "name or service not known", "getaddrinfo failed",
+              "could not copy", "cookie database", "dpapi",
+              "failed to decrypt", "app-bound")
 
 def is_retryable(msg):
     m = (msg or "").lower()
@@ -166,26 +168,28 @@ def friendly_error(msg, browser="none"):
     m = (msg or "").lower()
     if "remote end closed" in m or "unable to download api page" in m \
             or "connection reset" in m or "connection aborted" in m:
-        return ("YouTube মাঝপথে সংযোগ কেটে দিয়েছে। ৩ বার চেষ্টা করেও হয়নি — "
-                "আবার Download চাপুন, না হলে উপরে 🍪 ব্রাউজার লগইনে Chrome/Edge "
-                "বেছে চেষ্টা করুন। VPN থাকলে বন্ধ করে দেখুন।")
+        return ("YouTube মাঝপথে সংযোগ কেটে দিয়েছে। VPN থাকলে বন্ধ করুন, "
+                "অ্যান্টিভাইরাসের HTTPS/SSL scanning-এ Y Downloader allow করুন, "
+                "তারপর আবার Download চাপুন। তবু না হলে ফোনের hotspot দিয়ে "
+                "একবার দেখুন — চললে সমস্যা আপনার নেটে।")
     if "sign in to confirm" in m or "not a bot" in m or "captcha" in m:
-        return ("YouTube বট-চেক দিচ্ছে। উপরে 🍪 ব্রাউজার লগইনে Chrome/Edge বেছে "
-                "আবার চেষ্টা করুন (ওই ব্রাউজারে YouTube-এ লগইন থাকতে হবে)।")
+        return ("YouTube বট-চেক দিচ্ছে। উপরে 🍪 cookies.txt আনুন বাটনে "
+                "cookies.txt ফাইলটা দিন, তারপর আবার চেষ্টা করুন। "
+                "(Chrome/Edge-এর কুকি Windows-এ আটকায়, ওগুলো বেছে লাভ নেই।)")
     if "could not copy" in m or "cookie database" in m or "dpapi" in m \
             or "failed to decrypt" in m:
-        return (f"{browser.title()} খোলা থাকায় ওর কুকি পড়া যাচ্ছে না। "
-                f"{browser.title()} পুরো বন্ধ করে আবার চেষ্টা করুন, "
-                "অথবা Edge/Firefox বেছে নিন।")
+        return ("ব্রাউজারের কুকি Windows-এর সুরক্ষায় আটকে গেছে — "
+                "ব্রাউজার লগইন 'বন্ধ' রেখে আবার চেষ্টা করুন, "
+                "অথবা 🍪 cookies.txt ফাইল ব্যবহার করুন।")
     if "403" in m:
-        return ("YouTube এই অনুরোধ আটকে দিয়েছে (403)। 🍪 ব্রাউজার লগইন বেছে "
-                "আবার চেষ্টা করুন, অথবা একটু পরে চেষ্টা করুন।")
+        return ("YouTube এই অনুরোধ আটকে দিয়েছে (403)। একটু পরে আবার "
+                "চেষ্টা করুন, না হলে 🍪 cookies.txt ফাইল দিয়ে দেখুন।")
     if "429" in m:
         return "অনেক বেশি অনুরোধ গেছে (429) — কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
     if "private video" in m or "video unavailable" in m or "removed" in m:
         return "ভিডিওটা প্রাইভেট/মুছে ফেলা/পাওয়া যাচ্ছে না — লিংকটা ব্রাউজারে খুলে দেখুন।"
     if "age" in m and ("confirm" in m or "restricted" in m or "sign in" in m):
-        return "বয়স-সীমাবদ্ধ ভিডিও — 🍪 ব্রাউজার লগইন (লগইন করা Chrome/Edge) বেছে চেষ্টা করুন।"
+        return "বয়স-সীমাবদ্ধ ভিডিও — 🍪 cookies.txt ফাইল দিয়ে চেষ্টা করুন।"
     if "requested format is not available" in m or "no video formats" in m:
         return ("এই কোয়ালিটির ফরম্যাট পাওয়া যাচ্ছে না — Quality 'Best' রেখে "
                 "আবার চেষ্টা করুন।")
@@ -278,6 +282,12 @@ class Downloader:
             "extractor_retries": 5,
             "file_access_retries": 3,
             "socket_timeout": 30,
+            "http_chunk_size": 10 * 1024 * 1024,
+            "retry_sleep_functions": {"http": lambda n: min(5 * n, 30),
+                                      "fragment": lambda n: min(5 * n, 30)},
+            "windowsfilenames": True,
+            "trim_file_name": 150,
+            "cachedir": os.path.join(app_data_dir(), "cache"),
             "force_ipv4": True,          # কিছু নেটে IPv6-তে YouTube আটকায়
             "sleep_interval_requests": 1,
             "concurrent_fragment_downloads": 2,
@@ -372,6 +382,15 @@ class Downloader:
                     last_error = ""
                     break
                 last_error = str(e); log_line(f"ATTEMPT {attempt+1} FAIL {job.url} :: {last_error}")
+                _m = last_error.lower()
+                if job.browser not in ("none", "cookiesfile") and any(
+                        k in _m for k in ("could not copy", "cookie database",
+                                          "dpapi", "failed to decrypt",
+                                          "app-bound")):
+                    # Chrome/Edge কুকি Windows-এ আটকালে কুকি ছাড়াই আবার
+                    job.browser = "none"
+                    log_line("Cookie blocked by Windows; retrying without cookies")
+                    continue
                 if not is_retryable(last_error):
                     break
 
@@ -493,9 +512,11 @@ class App:
         self.quality = tk.StringVar(value="best")
         self.h264 = tk.BooleanVar(value=True)
         self.playlist = tk.BooleanVar(value=False)
-        self.browser_options = {"Edge (ডিফল্ট)": "edge", "বন্ধ (কুকি নয়)": "none", "Chrome": "chrome",
-                                "Firefox": "firefox", "cookies.txt ফাইল": "cookiesfile"}
-        self.browser_label = tk.StringVar(value="Edge (ডিফল্ট)")
+        self.browser_options = {"বন্ধ (ডিফল্ট, কুকি নয়)": "none",
+                                "cookies.txt ফাইল": "cookiesfile",
+                                "Firefox": "firefox", "Chrome": "chrome",
+                                "Edge": "edge"}
+        self.browser_label = tk.StringVar(value="বন্ধ (ডিফল্ট, কুকি নয়)")
         self._build()
         for _ in range(2):  # একসাথে ২টা ডাউনলোড
             threading.Thread(target=self._worker, daemon=True).start()
@@ -609,8 +630,8 @@ class App:
         tk.Button(crow,text="🍪 cookies.txt আনুন",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.import_cookies).pack(side="left",padx=4)
         tk.Button(crow,text="🔍 সংযোগ টেস্ট",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.run_test).pack(side="left",padx=4)
         tk.Button(crow,text="📄 লগ",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.open_log).pack(side="left",padx=4)
-        tk.Label(crow, text="Edge ডিফল্ট; আটকালে cookies.txt আনুন "
-                            "(ওই ব্রাউজারে লগইন থাকতে হবে; Chrome বন্ধ রাখলে ভালো)",
+        tk.Label(crow, text="কুকি ছাড়াই চলবে; বট-চেক এলে cookies.txt আনুন "
+                            "(Chrome/Edge কুকি Windows-এ আটকায়)",
                  bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(side="left")
         js = self.engine.js_runtime
         bg=find_bgutil_home()
