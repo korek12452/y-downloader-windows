@@ -618,30 +618,6 @@ class App:
         tk.Label(f, text="YouTube · Facebook · Instagram · TikTok · X · Vimeo · +1000 সাইট",
                  bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
 
-        crow = tk.Frame(f, bg=BG); crow.pack(fill="x", pady=(8, 0))
-        tk.Label(crow, text="🍪 ব্রাউজার লগইন:", bg=BG, fg=TXT,
-                 font=("Segoe UI", 10, "bold")).pack(side="left")
-        menu = tk.OptionMenu(crow, self.browser_label, *self.browser_options.keys())
-        menu.configure(bg=CARD, fg=TXT, bd=0, activebackground=ACC,
-                       activeforeground="white", highlightthickness=0,
-                       font=("Segoe UI", 10), padx=10)
-        menu["menu"].configure(bg=CARD, fg=TXT, activebackground=ACC)
-        menu.pack(side="left", padx=8)
-        tk.Button(crow,text="🍪 cookies.txt আনুন",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.import_cookies).pack(side="left",padx=4)
-        tk.Button(crow,text="🔍 সংযোগ টেস্ট",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.run_test).pack(side="left",padx=4)
-        tk.Button(crow,text="📄 লগ",bg=CARD,fg=TXT,bd=0,padx=10,pady=4,activebackground=ACC,command=self.open_log).pack(side="left",padx=4)
-        tk.Label(crow, text="কুকি ছাড়াই চলবে; বট-চেক এলে cookies.txt আনুন "
-                            "(Chrome/Edge কুকি Windows-এ আটকায়)",
-                 bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(side="left")
-        js = self.engine.js_runtime
-        bg=find_bgutil_home()
-        tk.Label(f, text=("✅ YouTube ইঞ্জিন তৈরি (JS: " + js + (" + PO-token ✅" if bg else " , PO-token নেই") + ")"
-                          if js else
-                          "⚠️ JS runtime (Deno/Node) পাওয়া যায়নি — কিছু ভিডিওর "
-                          "কোয়ালিটি কম আসতে পারে"),
-                 bg=BG, fg=GREEN if js else AMBER,
-                 font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
-
         head = tk.Frame(f, bg=BG); head.pack(fill="x", pady=(16, 6))
         tk.Label(head, text="Downloads", bg=BG, fg=TXT,
                  font=("Segoe UI", 14, "bold")).pack(side="left")
