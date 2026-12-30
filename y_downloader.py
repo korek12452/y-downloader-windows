@@ -536,7 +536,7 @@ class App:
             head.create_text(66, 24, anchor="w", text="Y Downloader", fill=TXT,
                              font=("Segoe UI", 16, "bold"), tags="ht")
             head.create_text(66, 45, anchor="w",
-                             text="Video ও Torrent — সব ডাউনলোডার", fill=MUT,
+                             text="সব ভিডিও ডাউনলোডার", fill=MUT,
                              font=("Segoe UI", 9), tags="ht")
             head.create_text(head.winfo_width()-18, 32, anchor="e", text="PRO",
                              fill=AMBER, font=("Segoe UI", 12, "bold"), tags="ht")
@@ -552,7 +552,7 @@ class App:
                                      font=("Segoe UI", 11, "bold"), padx=26, pady=8,
                                      activebackground=CARD2,
                                      command=lambda: self.show_tab("torrent"))
-        self.tab_torrent.pack(side="left", padx=(8, 0))
+        # torrent tab hidden
         tk.Button(bar, text="📁 ফোল্ডার খুলুন", bg=CARD, fg=TXT, bd=0, padx=14, pady=8,
                   activebackground=ACC, command=self.open_folder).pack(side="right")
         tk.Button(bar, text="⚙️ সেটিংস", bg=CARD, fg=TXT, bd=0, padx=14, pady=8,
