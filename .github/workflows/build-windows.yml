@@ -30,9 +30,9 @@ jobs:
           Pop-Location
           Get-ChildItem bgutil\server | Select-Object Name
       - name: Build EXE
-        run: pyinstaller --onefile --windowed --name "Y Downloader" --collect-all yt_dlp --collect-all yt_dlp_plugins --collect-all curl_cffi --collect-all imageio_ffmpeg --add-binary "deno-bin\deno.exe;." --add-data "bgutil;bgutil" y_downloader.py
+        run: pyinstaller --onefile --windowed --name "VideoNamai" --icon icon.ico --collect-all yt_dlp --collect-all yt_dlp_plugins --collect-all curl_cffi --collect-all imageio_ffmpeg --add-binary "deno-bin\deno.exe;." --add-data "bgutil;bgutil" y_downloader.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
           name: Y-Downloader-Windows
-          path: dist/Y Downloader.exe
+          path: dist/VideoNamai.exe
