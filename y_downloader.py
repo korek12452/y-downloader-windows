@@ -277,8 +277,8 @@ class Downloader:
             "quiet": True, "verbose": True, "logger": YLogger(),
             "no_warnings": True,
             # --- সংযোগ কেটে যাওয়া / Remote end closed-এর বিরুদ্ধে ---
-            "retries": 10,
-            "fragment_retries": 10,
+            "retries": 30,
+            "fragment_retries": 30,
             "extractor_retries": 5,
             "file_access_retries": 3,
             "socket_timeout": 30,
@@ -290,7 +290,7 @@ class Downloader:
             "cachedir": os.path.join(app_data_dir(), "cache"),
             "force_ipv4": True,          # কিছু নেটে IPv6-তে YouTube আটকায়
             "sleep_interval_requests": 0,
-            "concurrent_fragment_downloads": 8, "buffersize": 1048576,
+            "concurrent_fragment_downloads": 16, "buffersize": 1048576,
             "geo_bypass": True,
             "http_headers": {
                 "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -356,7 +356,7 @@ class Downloader:
                 self.on_update(job)
 
         last_error = ""
-        for attempt in range(5):
+        for attempt in range(8):
             if job.pause_flag.is_set() or job.cancel_flag.is_set():
                 break
             job.attempt = attempt + 1
@@ -364,7 +364,7 @@ class Downloader:
                 job.error = f"আবার চেষ্টা {attempt + 1}/৫…"
                 job.speed = ""; job.eta = ""
                 self.on_update(job)
-                time.sleep(min(3*attempt,9))
+                time.sleep(min(2*attempt,6))
                 if job.pause_flag.is_set() or job.cancel_flag.is_set():
                     break
             try:
