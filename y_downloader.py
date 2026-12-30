@@ -270,7 +270,7 @@ class Downloader:
         strat = _STRATEGIES[min(attempt, len(_STRATEGIES) - 1)]
         opts = {
             "format": format_selector(job.quality, job.h264, bool(self.ffmpeg)),
-            "outtmpl": os.path.join(job.outdir, "%(title).150B [%(id)s].%(ext)s"),
+            "outtmpl": os.path.join(job.outdir, "%(title).150B [%(id)s] %(format_id)s.%(ext)s"),
             "noplaylist": not job.playlist,
             "continuedl": True,          # pause-এর পর resume এখান থেকে
             "progress_hooks": [hook],
