@@ -154,7 +154,7 @@ _RETRYABLE = ("remote end closed", "unable to download api page",
               "connection aborted", "timed out", "timeout", "eof occurred",
               "403", "429", "sign in to confirm", "not a bot",
               "page needs to be reloaded", "requested format is not available",
-              "no video formats", "http error 5", "temporary failure",
+              "no video formats", "wrong_version_number", "ssl", "curl: (35)", "http error 5", "temporary failure",
               "name or service not known", "getaddrinfo failed",
               "could not copy", "cookie database", "dpapi",
               "failed to decrypt", "app-bound")
