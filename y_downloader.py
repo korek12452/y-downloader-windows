@@ -14,6 +14,9 @@ import queue
 import subprocess
 import traceback
 import socket, ssl, datetime, shutil
+import re, html as _html
+import urllib.request, urllib.error
+from urllib.parse import urlparse, urljoin, unquote
 from shutil import which
 
 try:
@@ -23,7 +26,7 @@ except Exception:
     tk = None
 
 APP_NAME = "VideoNamai"
-VERSION = "1.3"
+VERSION = "1.4"
 
 # ---------- helpers ----------
 def default_download_dir():
@@ -228,6 +231,67 @@ def format_selector(quality, h264, has_ffmpeg):
         return "best[ext=mp4]/best"
 
 
+# ---------- ছবি ডাউনলোড (সরাসরি লিংক / পেজের og:image) ----------
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
+_MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+             "image/gif": ".gif", "image/bmp": ".bmp", "image/avif": ".avif",
+             "image/svg+xml": ".svg"}
+_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+def is_direct_image_url(url):
+    try:
+        return os.path.splitext(urlparse(url).path)[1].lower() in IMAGE_EXTS
+    except Exception:
+        return False
+
+def _http_get(url, timeout=30):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
+        "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+def find_og_image(page_url):
+    """পেজের HTML থেকে og:image / twitter:image বের করে (না পেলে None)।
+    শুধু প্রকাশ্যে দেখা যায় এমন পেজে কাজ করে — লগইন-বন্ধ পেজে নয়।"""
+    with _http_get(page_url) as r:
+        ctype = (r.headers.get_content_type() or "").lower()
+        if ctype.startswith("image/"):
+            return page_url
+        raw = r.read(2 * 1024 * 1024)
+        final_url = r.geturl()
+    text = raw.decode("utf-8", "ignore")
+    found = {}
+    for tag in re.findall(r"<meta[^>]+>", text, re.I):
+        key_m = re.search(r'(?:property|name)\s*=\s*["\']([^"\']+)["\']', tag, re.I)
+        val_m = re.search(r'content\s*=\s*["\']([^"\']+)["\']', tag, re.I)
+        if key_m and val_m:
+            found.setdefault(key_m.group(1).strip().lower(),
+                             _html.unescape(val_m.group(1).strip()))
+    for key in ("og:image:secure_url", "og:image", "twitter:image",
+                "twitter:image:src"):
+        if found.get(key):
+            return urljoin(final_url, found[key])
+    return None
+
+def _image_filename(url, ctype):
+    name = unquote(os.path.basename(urlparse(url).path)) or "image"
+    name = re.sub(r'[\\/:*?"<>|]+', " ", name).strip() or "image"
+    stem, ext = os.path.splitext(name)
+    if ext.lower() not in IMAGE_EXTS and ext.lower() != ".svg":
+        ext = _MIME_EXT.get((ctype or "").lower(), ".jpg")
+        name = (stem or "image") + ext
+    return name[:120]
+
+def _unique_path(outdir, name):
+    stem, ext = os.path.splitext(name)
+    path = os.path.join(outdir, name)
+    n = 1
+    while os.path.exists(path):
+        path = os.path.join(outdir, f"{stem} ({n}){ext}")
+        n += 1
+    return path
+
 class DownloadJob:
     def __init__(self, url, quality, h264, playlist, outdir, browser="none"):
         self.url = url
@@ -328,11 +392,99 @@ class Downloader:
                 }]
         return opts
 
+    def download_image(self, job, image_url=None):
+        """ছবি নামায় job.outdir-এ। image_url না দিলে job.url সরাসরি ছবি
+        হলে সেটাই, নাহলে পেজের og:image খোঁজে। সফল হলে True।"""
+        url = image_url or job.url
+        if not image_url and not is_direct_image_url(url):
+            job.error = "পেজে ছবি খোঁজা হচ্ছে…"
+            self.on_update(job)
+            url = find_og_image(url)
+            if not url:
+                raise Exception("এই পেজে ছবি (og:image) পাওয়া যায়নি — "
+                                "সরাসরি ছবির লিংক দিন।")
+        os.makedirs(job.outdir, exist_ok=True)
+        with _http_get(url) as r:
+            ctype = (r.headers.get_content_type() or "").lower()
+            if ctype and not ctype.startswith("image/") \
+                    and not is_direct_image_url(url):
+                raise Exception("লিংকটা ছবি নয় (লগইন লাগতে পারে) — "
+                                "সরাসরি ছবির লিংক দিন।")
+            if ctype == "text/html":
+                raise Exception("ছবির বদলে পেজ এসেছে (লগইন লাগতে পারে) — "
+                                "সরাসরি ছবির লিংক দিন।")
+            name = _image_filename(r.geturl(), ctype)
+            dest = _unique_path(job.outdir, name)
+            part = dest + ".part"
+            total = int(r.headers.get("Content-Length") or 0)
+            job.title = "🖼 " + name
+            job.error = ""
+            done = 0
+            try:
+                with open(part, "wb") as f:
+                    while True:
+                        if job.cancel_flag.is_set() or job.pause_flag.is_set():
+                            raise InterruptedError()
+                        chunk = r.read(65536)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            job.percent = done * 100.0 / total
+                            job.size = f"{human(done)} / {human(total)}"
+                        else:
+                            job.size = human(done)
+                        self.on_update(job)
+            except BaseException:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+                raise
+        if done == 0:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            raise Exception("খালি ফাইল এসেছে — লিংকটা চেক করুন।")
+        os.replace(part, dest)
+        job.percent = 100.0
+        job.size = human(done)
+        log_line(f"IMAGE OK {url} -> {dest}")
+        return True
+
     def run_job(self, job: DownloadJob):
-        import yt_dlp
         job.status = "চলছে"
         job.error = ""
         self.on_update(job)
+
+        # ছবি: সরাসরি ছবির লিংক সবসময়; "Image" বেছে নিলে পেজের og:image
+        if is_direct_image_url(job.url) or job.quality == "image":
+            try:
+                yt = re.search(r"(?:youtube\.com/(?:watch\?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})", job.url)
+                if job.quality == "image" and yt and not is_direct_image_url(job.url):
+                    vid = yt.group(1)
+                    try:
+                        self.download_image(job, f"https://i.ytimg.com/vi/{vid}/maxresdefault.jpg")
+                    except urllib.error.HTTPError:
+                        self.download_image(job, f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
+                else:
+                    self.download_image(job)
+                job.status = "শেষ ✅"
+                job.error = ""
+            except InterruptedError:
+                job.status = "থামানো" if job.pause_flag.is_set() else "বাতিল"
+                job.error = ""
+            except Exception as e:
+                job.status = "ভুল ❌"
+                job.error = friendly_error(str(e), job.browser) \
+                    if "og:image" not in str(e) and "ছবি" not in str(e) else str(e)[:220]
+                log_line(f"IMAGE FAIL {job.url} :: {e}")
+            self.on_update(job)
+            return job
+
+        import yt_dlp
 
         def hook(d):
             if job.cancel_flag.is_set() or job.pause_flag.is_set():
@@ -401,8 +553,17 @@ class Downloader:
             job.status = "বাতিল"
             job.error = ""
         elif last_error:
-            job.status = "ভুল ❌"
-            job.error = friendly_error(last_error, job.browser)
+            # ভিডিও না মিললে পেজের ছবি (og:image) নামিয়ে দেওয়ার চেষ্টা —
+            # যেমন ছবির পোস্টের লিংক দিলে
+            try:
+                job.error = "ভিডিও মেলেনি, পেজের ছবি খোঁজা হচ্ছে…"
+                self.on_update(job)
+                self.download_image(job)
+                job.status = "শেষ ✅"
+                job.error = ""
+            except Exception:
+                job.status = "ভুল ❌"
+                job.error = friendly_error(last_error, job.browser)
         else:
             job.status = "শেষ ✅"
             job.percent = 100.0
@@ -536,7 +697,7 @@ class App:
             head.create_text(66, 24, anchor="w", text="VideoNamai", fill=TXT,
                              font=("Segoe UI", 16, "bold"), tags="ht")
             head.create_text(66, 45, anchor="w",
-                             text="সব ভিডিও ডাউনলোডার", fill=MUT,
+                             text="সব ভিডিও ও ছবি ডাউনলোডার", fill=MUT,
                              font=("Segoe UI", 9), tags="ht")
             head.create_text(head.winfo_width()-18, 32, anchor="e", text="PRO",
                              fill=AMBER, font=("Segoe UI", 12, "bold"), tags="ht")
@@ -603,7 +764,7 @@ class App:
                  font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 6))
         self.q_btns = {}
         for val, lab in [("best", "Best"), ("1080", "1080p"), ("720", "720p"),
-                         ("480", "480p"), ("mp3", "MP3")]:
+                         ("480", "480p"), ("mp3", "MP3"), ("image", "🖼 Image")]:
             b = tk.Button(q, text=lab, bd=0, padx=14, pady=5,
                           font=("Segoe UI", 10, "bold"),
                           command=lambda v=val: self.set_quality(v))
@@ -615,7 +776,7 @@ class App:
         tk.Checkbutton(q, text="পুরো playlist", variable=self.playlist, bg=BG, fg=TXT,
                        selectcolor=CARD2, activebackground=BG,
                        activeforeground=TXT).pack(side="left")
-        tk.Label(f, text="YouTube · Facebook · Instagram · TikTok · X · Vimeo · +1000 সাইট",
+        tk.Label(f, text="YouTube · Facebook · Instagram · TikTok · X · Vimeo · +1000 সাইট · ছবির লিংকও চলবে (🖼 Image = পেজের ছবি)",
                  bg=BG, fg=MUT, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
 
         head = tk.Frame(f, bg=BG); head.pack(fill="x", pady=(16, 6))
