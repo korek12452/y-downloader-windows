@@ -282,15 +282,15 @@ class Downloader:
             "extractor_retries": 5,
             "file_access_retries": 3,
             "socket_timeout": 30,
-            "http_chunk_size": 10 * 1024 * 1024,
+            "http_chunk_size": 10485760,
             "retry_sleep_functions": {"http": lambda n: min(5 * n, 30),
                                       "fragment": lambda n: min(5 * n, 30)},
             "windowsfilenames": True,
             "trim_file_name": 150,
             "cachedir": os.path.join(app_data_dir(), "cache"),
             "force_ipv4": True,          # কিছু নেটে IPv6-তে YouTube আটকায়
-            "sleep_interval_requests": 1,
-            "concurrent_fragment_downloads": 2,
+            "sleep_interval_requests": 0,
+            "concurrent_fragment_downloads": 8, "buffersize": 1048576,
             "geo_bypass": True,
             "http_headers": {
                 "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
