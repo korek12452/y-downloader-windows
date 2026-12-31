@@ -26,7 +26,7 @@ except Exception:
     tk = None
 
 APP_NAME = "VideoNamai"
-VERSION = "1.9"
+VERSION = "2.0"
 
 # ---------- helpers ----------
 def default_download_dir():
@@ -964,7 +964,8 @@ class RBtn(tk.Canvas):
     def __init__(self, parent, w, h, text, command, bg=BLUE, fg="white",
                  font=(FONT, 11, "bold"), sub=None, sub_font=(FONT, 8),
                  align="center", radius=12, parent_bg=MAIN_BG, border=None,
-                 grad=None, star=False, icon_top=False):
+                 grad=None, star=False, icon_top=False, badge="",
+                 accent=None, sub_fg=None, shadow=False):
         super().__init__(parent, width=w, height=h, bg=parent_bg,
                          highlightthickness=0, cursor="hand2")
         self.w, self.h, self.text, self.sub = w, h, text, sub
@@ -972,10 +973,21 @@ class RBtn(tk.Canvas):
         self.font, self.sub_font, self.align = font, sub_font, align
         self.radius, self.border, self._hover = radius, border, False
         self.grad, self.star, self.icon_top = grad, star, icon_top
+        self.badge, self.accent = badge, accent
+        self.sub_fg, self.shadow = sub_fg, shadow
         self._draw()
         self.bind("<Button-1>", lambda e: self.command())
         self.bind("<Enter>", lambda e: self._set_hover(True))
         self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<Configure>", self._on_resize)
+
+    def _on_resize(self, event):
+        # Grid-packed buttons (quality cards) stretch with the window;
+        # redraw at the real size instead of the requested size.
+        if event.width > 20 and event.height > 20 and \
+                (abs(event.width - self.w) > 2 or abs(event.height - self.h) > 2):
+            self.w, self.h = event.width, event.height
+            self._draw()
 
     def _set_hover(self, on):
         self._hover = on
@@ -992,16 +1004,28 @@ class RBtn(tk.Canvas):
     def _draw(self):
         self.delete("all")
         bg = _shade(self.bg_c, 0.92) if self._hover else self.bg_c
-        _round_rect(self, 1, 1, self.w-1, self.h-1, self.radius,
+        if self.shadow:
+            _round_rect(self, 3, 4, self.w-1, self.h-1, self.radius,
+                        fill="#cfdff5", outline="")
+        _round_rect(self, 1, 1, self.w-3 if self.shadow else self.w-1,
+                    self.h-3 if self.shadow else self.h-1, self.radius,
                     fill=bg, outline=self.border or bg, width=1)
+        if self.accent:
+            _round_rect(self, self.w/2-20, 5, self.w/2+20, 9, 2,
+                        fill=self.accent, outline="")
         if self.grad:
-            for i in range(2, self.h-2, 3):
-                t = i / max(1, self.h)
-                inset = self.radius * (1 - min(1, min(i, self.h-i) / self.radius)) if min(i, self.h-i) < self.radius else 0
-                self.create_line(2+inset, i, self.w-2-inset, i,
+            bw = self.w-3 if self.shadow else self.w-1
+            bh = self.h-3 if self.shadow else self.h-1
+            for i in range(2, bh-1, 3):
+                t = i / max(1, bh)
+                inset = self.radius * (1 - min(1, min(i, bh-i) / self.radius)) if min(i, bh-i) < self.radius else 0
+                self.create_line(2+inset, i, bw-1-inset, i,
                                  fill=_lerp(self.grad[0], self.grad[1], t), width=3)
-            _round_rect(self, 1, 1, self.w-1, self.h-1, self.radius,
+            _round_rect(self, 1, 1, bw, bh, self.radius,
                         fill="", outline=self.border or _shade(bg, 0.8), width=1)
+            if self.accent:
+                _round_rect(self, self.w/2-20, 5, self.w/2+20, 9, 2,
+                            fill=self.accent, outline="")
         if self.star:
             self.create_text(20, self.h/2, text="★", fill=YELLOW,
                              font=(FONT, 17, "bold"))
@@ -1010,37 +1034,48 @@ class RBtn(tk.Canvas):
             ty, sy = (40, self.h-38) if self.icon_top else (self.h/2 - 10, self.h/2 + 13)
             self.create_text(x, ty, text=self.text, fill=self.fg_c,
                              font=self.font, anchor=anchor, justify="center")
-            sub_fg = self.fg_c if self.fg_c == "white" else TXT
+            sub_fg = self.sub_fg or (self.fg_c if self.fg_c == "white" else TXT)
             self.create_text(x, sy, text=self.sub, fill=sub_fg,
                              font=self.sub_font, anchor=anchor, justify="center")
         else:
             self.create_text(x, self.h/2, text=self.text, fill=self.fg_c,
                              font=self.font, anchor=anchor)
+        if self.badge:
+            bx, by, r = self.w-18, 16, 10
+            self.create_oval(bx-r, by-r, bx+r, by+r, fill="white",
+                             outline="#bcd7ff", width=1)
+            self.create_text(bx, by, text=self.badge, fill=BLUE_D,
+                             font=(FONT, 10, "bold"))
 
 class Pill(tk.Canvas):
     """rounded status badge"""
-    def __init__(self, parent, text, bg):
-        super().__init__(parent, width=92, height=24, bg=CARD, highlightthickness=0)
+    def __init__(self, parent, text, bg, width=80, height=16):
+        super().__init__(parent, width=width, height=height, bg=CARD,
+                         highlightthickness=0)
+        self._pw, self._ph = width, height
         self._draw(text, bg)
     def _draw(self, text, bg):
         self.delete("all")
-        _round_rect(self, 1, 1, 91, 23, 11, fill=bg, outline="")
-        self.create_text(46, 12, text=text, fill="white", font=(FONT, 8, "bold"))
+        _round_rect(self, 1, 1, self._pw - 1, self._ph - 1, self._ph // 2 - 1,
+                    fill=bg, outline="")
+        self.create_text(self._pw / 2, self._ph / 2, text=text, fill="white",
+                         font=(FONT, 7, "bold"))
     def set(self, text, bg):
         self._draw(text, bg)
 
 class GradientBar(tk.Canvas):
-    def __init__(self, parent):
-        super().__init__(parent, height=8, bg=CARD, highlightthickness=0)
+    def __init__(self, parent, height=6):
+        super().__init__(parent, height=height, bg=CARD, highlightthickness=0)
+        self._bar_h = height
         self.pct = 0.0
         self.bind("<Configure>", lambda e: self._draw())
     def set(self, pct):
         self.pct = max(0.0, min(100.0, pct)); self._draw()
     def _draw(self):
         self.delete("all")
-        w = self.winfo_width(); h = 8
+        w = self.winfo_width(); h = self._bar_h
         if w < 10: return
-        _round_rect(self, 0, 0, w, h, 4, fill="#dbe8fa", outline="")
+        _round_rect(self, 0, 0, w, h, h // 2, fill="#dbe8fa", outline="")
         fw = w * self.pct / 100.0
         if fw > 8:
             steps = max(2, int(fw // 6))
@@ -1110,7 +1145,6 @@ class App:
                      bg=NAVY, fg="white", font=(FONT, 12, "bold"),
                      align="left", radius=11, parent_bg=NAVY)
             self.nav_btns[key] = b
-
     def _draw_sidebar(self):
         cv = self._sidebar
         w, h = 262, cv.winfo_height()
@@ -1144,8 +1178,9 @@ class App:
                        font=(FONT, 24, "bold"), tags="bg")
         cv.create_text(w/2, 204, text="Download • Watch • Enjoy", fill="#d7e7ff",
                        font=(FONT, 10, "italic"), tags="bg")
-        for i, key in enumerate(("home", "history", "settings", "about")):
-            cv.create_window(w/2, 262+i*62, window=self.nav_btns[key], tags="bg")
+        for key, y in (("home", 262), ("history", 324), ("settings", 386),
+                       ("about", 448)):
+            cv.create_window(w/2, y, window=self.nav_btns[key], tags="bg")
         cv.create_text(58, h-132, anchor="w", text="Your Favorite", fill="white",
                        font=(FONT, 16, "bold italic"), angle=9, tags="bg")
         cv.create_text(44, h-98, anchor="w", text="Videos,", fill="white",
@@ -1160,6 +1195,7 @@ class App:
         cv.tag_lower("bg")
 
     def show_page(self, name):
+        self.current_page = name
         for key, b in self.nav_btns.items():
             if key == name:
                 b.set_colors(BLUE, "white"); b.grad=("#1e90ff", "#0b5cff"); b._draw()
@@ -1194,92 +1230,94 @@ class App:
 
     # ---------- home ----------
     def _build_home(self, f):
-        banner = tk.Canvas(f, height=168, bg=SKY, highlightthickness=0)
+        banner = tk.Canvas(f, height=82, bg=SKY, highlightthickness=0)
         banner.pack(fill="x")
         banner.bind("<Configure>", lambda e: self._draw_banner(banner))
         body = tk.Frame(f, bg=MAIN_BG)
-        body.pack(fill="both", expand=True, padx=28, pady=(16, 12))
+        body.pack(fill="both", expand=True, padx=28, pady=(8, 8))
         body.grid_columnconfigure(0, weight=1)
-        body.grid_rowconfigure(3, weight=1)
+        body.grid_rowconfigure(3, weight=0)
         left = tk.Frame(body, bg=MAIN_BG)
-        left.grid(row=0, column=0, sticky="new", padx=(0, 22))
+        left.grid(row=0, column=0, sticky="new")
 
         tk.Label(left, text="🔗  Paste Video URL Here", bg=MAIN_BG, fg=TXT,
                  font=(FONT, 14, "bold")).pack(anchor="w")
         box = tk.Frame(left, bg=CARD, highlightbackground=LINE2, highlightthickness=1)
-        box.pack(fill="x", pady=(7, 16))
+        box.pack(fill="x", pady=(6, 10))
         tk.Label(box, text="🔗", bg=CARD, fg=MUT, font=(FONT, 13)).pack(side="left", padx=(12, 2))
         self.url_text = tk.Text(box, height=1, bg=CARD, fg=TXT, insertbackground=TXT,
                                 bd=0, highlightthickness=0, relief="flat", font=(FONT, 12), wrap="none")
-        self.url_text.pack(side="left", fill="both", expand=True, padx=6, pady=13)
-        RBtn(box, 112, 46, "📋 Paste", self.paste, bg=BLUE, radius=9,
-             parent_bg=CARD, grad=("#1e90ff", "#0b5cff")).pack(side="left", padx=(4, 8), pady=7)
+        self.url_text.pack(side="left", fill="both", expand=True, padx=6, pady=10)
+        self._bind_url_clipboard()
+        RBtn(box, 112, 42, "📋 Paste", lambda: self.paste(notify=True),
+             bg=BLUE, radius=9, parent_bg=CARD,
+             grad=("#1e90ff", "#0b5cff")).pack(side="left", padx=(4, 8), pady=6)
 
-        qhead = tk.Frame(left, bg=MAIN_BG); qhead.pack(fill="x")
-        tk.Label(qhead, text="◆  Select Quality:", bg=MAIN_BG, fg=TXT,
+        # ---- Select Quality + Download Now: one clean white panel ----
+        panel = tk.Frame(left, bg=CARD, highlightbackground=LINE,
+                         highlightthickness=1)
+        panel.pack(fill="x")
+        inner = tk.Frame(panel, bg=CARD)
+        inner.pack(fill="x", padx=16, pady=(10, 12))
+
+        qhead = tk.Frame(inner, bg=CARD); qhead.pack(fill="x")
+        tk.Label(qhead, text=" ◆ ", bg="#e3efff", fg=BLUE,
+                 font=(FONT, 12, "bold")).pack(side="left", padx=(0, 8))
+        tk.Label(qhead, text="Select Quality", bg=CARD, fg=TXT,
                  font=(FONT, 13, "bold")).pack(side="left")
-        tk.Checkbutton(qhead, text="পুরো playlist", variable=self.playlist,
-                       bg=MAIN_BG, fg=MUT, selectcolor=CARD,
-                       activebackground=MAIN_BG, font=(FONT, 9)).pack(side="right")
-        tk.Checkbutton(qhead, text="এডিটিং-উপযোগী (H.264)", variable=self.h264,
-                       bg=MAIN_BG, fg=MUT, selectcolor=CARD,
-                       activebackground=MAIN_BG, font=(FONT, 9)).pack(side="right", padx=10)
+        tk.Label(qhead, text="  ·  Choose your preferred format", bg=CARD,
+                 fg=MUT, font=(FONT, 9)).pack(side="left", pady=(3, 0))
+        for text, var in (("পুরো playlist", self.playlist),
+                          ("এডিটিং-উপযোগী (H.264)", self.h264)):
+            pill = tk.Frame(qhead, bg="#eef6ff", highlightbackground=LINE,
+                            highlightthickness=1)
+            pill.pack(side="right", padx=(8, 0))
+            tk.Checkbutton(pill, text=text, variable=var, bg="#eef6ff",
+                           fg=TXT, selectcolor=CARD, activebackground="#eef6ff",
+                           font=(FONT, 9), bd=0, highlightthickness=0,
+                           padx=6, pady=3).pack()
 
-        q = tk.Frame(left, bg=MAIN_BG); q.pack(fill="x", pady=(7, 6))
+        q = tk.Frame(inner, bg=CARD); q.pack(fill="x", pady=(10, 0))
+        for i in range(5):
+            q.grid_columnconfigure(i, weight=1, uniform="quality")
         self.q_btns = {}
-        for val, lab, sub in [("best", "Best", "(1080p/4K)"),
-                              ("1080", "1080p", "(FHD)"),
-                              ("720", "720p", "(HD)"),
-                              ("480", "480p", "(SD)"),
-                              ("mp3", "♫ MP3", "(Audio)")]:
-            b = RBtn(q, 126, 62, lab, lambda v=val: self.set_quality(v),
-                     bg=CARD, fg=TXT, font=(FONT, 14, "bold"), sub=sub,
-                     sub_font=(FONT, 9), radius=11, border=LINE2,
-                     star=(val == "best"))
-            b.pack(side="left", padx=(0, 9))
+        for i, (val, lab, sub) in enumerate([
+                ("best", "Best", "★ Recommended · 1080p/4K"),
+                ("1080", "1080p", "Full HD"),
+                ("720", "720p", "HD Quality"),
+                ("480", "480p", "Small Size"),
+                ("mp3", "♫ MP3", "Audio Only")]):
+            b = RBtn(q, 170, 58, lab, lambda v=val: self.set_quality(v),
+                     bg=CARD, fg=TXT, font=(FONT, 15, "bold"), sub=sub,
+                     sub_font=(FONT, 9), sub_fg=MUT, radius=12, border=LINE2,
+                     accent="#c9dcf6", parent_bg=CARD, shadow=True)
+            b.grid(row=0, column=i, sticky="ew",
+                   padx=(0, 10) if i < 4 else (0, 0))
             self.q_btns[val] = b
         self.set_quality("best")
 
-        dl = tk.Frame(left, bg=MAIN_BG); dl.pack(pady=(8, 2))
-        for side in ("left",):
-            sp = tk.Canvas(dl, width=34, height=48, bg=MAIN_BG, highlightthickness=0)
-            sp.pack(side=side)
-            for dy, ln in [(-12, 16), (0, 21), (12, 16)]:
-                sp.create_line(29, 24+dy, 29-ln, 24+dy*1.5, fill="#37c90f", width=4,
-                               capstyle="round")
-        RBtn(dl, 340, 48, "⬇   Download Now   ›", self.add_jobs, bg=GREEN,
-             font=(FONT, 17, "bold"), radius=24,
-             grad=("#4be01a", "#0da30a"), border="#0a8f08").pack(side="left", padx=8)
-        sp = tk.Canvas(dl, width=34, height=48, bg=MAIN_BG, highlightthickness=0)
-        sp.pack(side="left")
-        for dy, ln in [(-12, 16), (0, 21), (12, 16)]:
-            sp.create_line(5, 24+dy, 5+ln, 24+dy*1.5, fill="#37c90f", width=4,
-                           capstyle="round")
-
-        # Quick Actions (right column, like the reference)
-        qa = tk.Frame(body, bg=MAIN_BG)
-        qa.grid(row=0, column=1, sticky="ne")
-        tk.Label(qa, text="⚡ Quick Actions", bg=MAIN_BG, fg=TXT,
-                 font=(FONT, 14, "bold")).pack(anchor="w", pady=(0, 8))
-        cards = tk.Frame(qa, bg=MAIN_BG); cards.pack()
-        RBtn(cards, 138, 158, "🕘", lambda: self.show_page("history"),
-             bg=CARD, fg=BLUE, font=(FONT, 30), sub="View\nHistory\n(Your Downloads)",
-             sub_font=(FONT, 11, "bold"), radius=13, border=LINE2, icon_top=True).pack(side="left")
-        tk.Label(qa, text="অনেক লিংক হলে প্রতি লাইনে একটা (bulk) · +1000 সাইট",
-                 bg=MAIN_BG, fg=MUT, font=(FONT, 8)).pack(pady=(8, 0))
+        dl = tk.Frame(inner, bg=CARD); dl.pack(fill="x", pady=(12, 0))
+        # Equal side columns keep Download Now exactly in the middle.
+        dl.grid_columnconfigure(0, weight=1, uniform="download-now")
+        dl.grid_columnconfigure(2, weight=1, uniform="download-now")
+        self.download_btn = RBtn(
+            dl, 340, 50, "⬇   Download Now   ›", self.add_jobs, bg=GREEN,
+            font=(FONT, 16, "bold"), radius=14, parent_bg=CARD,
+            grad=("#35d816", "#0a9e08"), border="#078a06", shadow=True)
+        self.download_btn.grid(row=0, column=1)
 
         # Download Progress card
         card = tk.Frame(body, bg=CARD, highlightbackground=LINE, highlightthickness=1)
-        card.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(14, 12))
-        body.grid_rowconfigure(1, weight=1)
-        chead = tk.Frame(card, bg=CARD); chead.pack(fill="x", padx=16, pady=(11, 2))
+        card.grid(row=1, column=0, sticky="nsew", pady=(8, 7))
+        body.grid_rowconfigure(1, weight=10)
+        chead = tk.Frame(card, bg=CARD); chead.pack(fill="x", padx=16, pady=(5, 1))
         tk.Label(chead, text="⬇  Download Progress", bg=CARD, fg=TXT,
-                 font=(FONT, 14, "bold")).pack(side="left")
+                 font=(FONT, 16, "bold")).pack(side="left")
         self.count_lbl = tk.Label(chead, text="", bg=CARD, fg=MUT, font=(FONT, 9))
         self.count_lbl.pack(side="left", padx=10, pady=(5, 0))
         wrap = tk.Frame(card, bg=CARD)
-        wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-        self.canvas = tk.Canvas(wrap, bg=CARD, highlightthickness=0, height=104)
+        wrap.pack(fill="both", expand=True, padx=12, pady=(0, 3))
+        self.canvas = tk.Canvas(wrap, bg=CARD, highlightthickness=0, height=340)
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.canvas.yview)
         self.list_frame = tk.Frame(self.canvas, bg=CARD)
         self.list_frame.bind("<Configure>",
@@ -1297,11 +1335,11 @@ class App:
         self.empty = tk.Label(self.list_frame,
                               text="এখনো কিছু নেই — উপরে লিংক দিয়ে Download Now চাপুন 🎬",
                               bg=CARD, fg=MUT, font=(FONT, 11))
-        self.empty.pack(pady=26)
+        self.empty.pack(pady=60)
 
         # Download History card (home, like the reference)
         hcard = tk.Frame(body, bg=CARD, highlightbackground=LINE, highlightthickness=1)
-        hcard.grid(row=2, column=0, columnspan=2, sticky="ew")
+        hcard.grid(row=2, column=0, sticky="ew")
         hhead = tk.Frame(hcard, bg=CARD); hhead.pack(fill="x", padx=14, pady=(6, 0))
         tk.Label(hhead, text="🕘  Download History", bg=CARD, fg=TXT,
                  font=(FONT, 12, "bold")).pack(side="left")
@@ -1344,7 +1382,7 @@ class App:
                  font=(FONT, 10), radius=6, border=LINE, parent_bg=CARD).pack(side="right", padx=3)
 
     def _draw_banner(self, cv):
-        w, h = cv.winfo_width(), 168
+        w, h = cv.winfo_width(), 82
         if w < 50:
             return
         cv.delete("all")
@@ -1353,33 +1391,26 @@ class App:
             x = i * w / steps
             cv.create_rectangle(x, 0, x + w/steps + 1, h,
                                 fill=_lerp("#a8dcff", "#eaf7ff", i/steps), outline="")
-        cv.create_text(36, 58, anchor="w", text="Video", fill="#062a63",
-                       font=(FONT, 46, "bold"))
-        tmp = cv.create_text(0, -100, anchor="w", text="Video", font=(FONT, 46, "bold"))
+        cv.create_text(30, 30, anchor="w", text="Video", fill="#062a63",
+                       font=(FONT, 28, "bold"))
+        tmp = cv.create_text(0, -100, anchor="w", text="Video", font=(FONT, 28, "bold"))
         tw = cv.bbox(tmp)[2]; cv.delete(tmp)
-        cv.create_text(36 + tw, 58, anchor="w", text="Namai", fill=BLUE,
-                       font=(FONT, 46, "bold"))
-        cv.create_text(38, 112, anchor="w",
+        cv.create_text(30 + tw, 30, anchor="w", text="Namai", fill=BLUE,
+                       font=(FONT, 28, "bold"))
+        cv.create_text(32, 62, anchor="w",
                        text="The Ultimate Video Downloader for Windows",
-                       fill=TXT, font=(FONT, 15, "bold italic"))
-        cv.create_line(210, 140, 470, 130, fill=YELLOW, width=6, smooth=True,
+                       fill=TXT, font=(FONT, 11, "bold italic"))
+        cv.create_line(150, 76, 330, 72, fill=YELLOW, width=4, smooth=True,
                        capstyle="round")
-        if w > 820:
-            self._draw_laptop(cv, w-330, 18)
-            for cx, cy, col, glyph, fs, ang in [(w-392, 108, "#1877f2", "f", 30, -8),
-                                                (w-330, 42, "#ff0033", "▶", 20, 8),
-                                                (w-52, 104, "#111111", "♪", 26, -6)]:
-                import math
-                r = 27; a = math.radians(ang)
-                pts = []
-                for dx, dy in [(-r, -r), (r, -r), (r, r), (-r, r)]:
-                    pts += [cx + dx*math.cos(a) - dy*math.sin(a),
-                            cy + dx*math.sin(a) + dy*math.cos(a)]
-                cv.create_polygon(pts, fill=col, outline="white", width=2)
-                cv.create_text(cx, cy, text=glyph, fill="white", font=(FONT, fs, "bold"))
-            for dx, dy in [(0, 0), (16, 22)]:
-                cv.create_line(w-96+dx, 34+dy, w-82+dx, 58+dy, fill=YELLOW,
-                               width=6, capstyle="round")
+        if w > 720:
+            # small floating site badges on the right
+            for cx, col, glyph, fs in [(w-170, "#1877f2", "f", 18),
+                                       (w-112, "#ff0033", "▶", 13),
+                                       (w-54, "#111111", "♪", 16)]:
+                r = 19
+                cv.create_rectangle(cx-r, 41-r, cx+r, 41+r, fill=col,
+                                    outline="white", width=2)
+                cv.create_text(cx, 41, text=glyph, fill="white", font=(FONT, fs, "bold"))
 
     def _draw_laptop(self, cv, x, y):
         # screen (slight perspective) with sunset + play button
@@ -1490,16 +1521,134 @@ class App:
         self.quality.set(v)
         for val, b in self.q_btns.items():
             if val == v:
-                b.set_colors(BLUE, "white"); b.grad=("#1e90ff", "#0b5cff"); b._draw()
+                b.grad = ("#1e90ff", "#0b5cff")
+                b.badge, b.accent, b.sub_fg = "✓", YELLOW, "#d7e7ff"
+                b.set_colors(BLUE, "white", border=BLUE_D)
             else:
-                b.grad = None; b.set_colors(CARD, TXT, border=LINE2)
+                b.grad = None
+                b.badge, b.accent, b.sub_fg = "", "#c9dcf6", MUT
+                b.set_colors(CARD, TXT, border=LINE2)
 
-    def paste(self):
+    # ---------- clipboard: Ctrl+V / right-click / Paste button ----------
+    def _bind_url_clipboard(self):
+        """Tk Text has no right-click menu on Windows and its default
+        Ctrl+V can silently do nothing when focus is elsewhere, so bind
+        every paste/copy path explicitly."""
+        t = self.url_text
+        for seq in ("<Control-v>", "<Control-V>", "<Shift-Insert>"):
+            t.bind(seq, lambda e: self.paste())
+        for seq in ("<Control-c>", "<Control-C>", "<Control-Insert>"):
+            t.bind(seq, lambda e: self._copy_url())
+        for seq in ("<Control-x>", "<Control-X>", "<Shift-Delete>"):
+            t.bind(seq, lambda e: self._cut_url())
+        for seq in ("<Control-a>", "<Control-A>"):
+            t.bind(seq, lambda e: self._select_all_url())
+        menu = tk.Menu(t, tearoff=0, font=(FONT, 10))
+        menu.add_command(label="✂  Cut", accelerator="Ctrl+X",
+                         command=self._cut_url)
+        menu.add_command(label="📋  Copy", accelerator="Ctrl+C",
+                         command=self._copy_url)
+        menu.add_command(label="📌  Paste", accelerator="Ctrl+V",
+                         command=lambda: self.paste(notify=True))
+        menu.add_separator()
+        menu.add_command(label="Select All", accelerator="Ctrl+A",
+                         command=self._select_all_url)
+        self.url_menu = menu
+        t.bind("<Button-3>", self._url_context_menu)
+        t.bind("<Button-2>", self._url_context_menu)
+        # Ctrl+V anywhere on the home page (focus on a button/canvas)
+        # still pastes the link; other text fields keep their own paste.
+        self.root.bind_all("<Control-v>", self._global_paste_key)
+        self.root.bind_all("<Control-V>", self._global_paste_key)
+
+    def _global_paste_key(self, event):
+        focus = self.root.focus_get()
+        if focus is not None and focus.winfo_class() in ("Text", "Entry",
+                                                         "TEntry"):
+            return None  # the field's own binding handles it
+        if getattr(self, "current_page", "home") == "home":
+            return self.paste()
+        return None
+
+    def _clipboard_text(self):
+        for _ in range(3):  # Windows clipboard is sometimes briefly locked
+            try:
+                return self.root.clipboard_get()
+            except Exception:
+                self.root.update_idletasks()
+        return ""
+
+    def paste(self, notify=False):
+        text = self._clipboard_text().replace("\r\n", "\n").replace("\r", "\n")
+        if not text.strip():
+            if notify:
+                messagebox.showinfo(
+                    APP_NAME,
+                    "Clipboard-এ কোনো লিংক নেই স্যার।\n"
+                    "আগে ব্রাউজার থেকে লিংকটা Copy করুন, তারপর Paste চাপুন।")
+            return "break"
+        t = self.url_text
+        t.focus_set()
+        if t.tag_ranges("sel"):
+            t.delete("sel.first", "sel.last")
+        # Keep bulk links on separate lines instead of gluing URLs together.
+        before = t.get("1.0", "insert")
+        if before and not before.endswith(("\n", " ", "\t")) \
+                and not text.startswith(("\n", " ", "\t")):
+            text = "\n" + text
+        t.insert("insert", text)
+        t.see("insert")
+        t.xview_moveto(1.0)
+        return "break"
+
+    def _url_selection_or_all(self):
+        t = self.url_text
+        if t.tag_ranges("sel"):
+            return t.get("sel.first", "sel.last")
+        return t.get("1.0", "end-1c")
+
+    def _copy_url(self):
+        text = self._url_selection_or_all()
+        if text:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.root.update()  # own the clipboard so it survives focus loss
+        self.url_text.focus_set()
+        return "break"
+
+    def _cut_url(self):
+        t = self.url_text
+        self._copy_url()
+        if t.tag_ranges("sel"):
+            t.delete("sel.first", "sel.last")
+        else:
+            t.delete("1.0", "end")
+        t.focus_set()
+        return "break"
+
+    def _select_all_url(self):
+        t = self.url_text
+        t.focus_set()
+        t.tag_add("sel", "1.0", "end-1c")
+        t.mark_set("insert", "end-1c")
+        t.see("insert")
+        return "break"
+
+    def _url_context_menu(self, event):
+        t = self.url_text
+        t.focus_set()
+        has_sel = bool(t.tag_ranges("sel"))
+        has_text = bool(t.get("1.0", "end-1c").strip())
+        has_clip = bool(self._clipboard_text().strip())
+        self.url_menu.entryconfig(0, state="normal" if has_text else "disabled")
+        self.url_menu.entryconfig(1, state="normal" if has_text else "disabled")
+        self.url_menu.entryconfig(2, state="normal" if has_clip else "disabled")
+        self.url_menu.entryconfig(4, state="normal" if has_text else "disabled")
         try:
-            self.url_text.insert("end", self.root.clipboard_get() + "\n")
-            self.url_text.focus_set()
-        except Exception:
-            pass
+            self.url_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.url_menu.grab_release()
+        return "break"
 
     def open_folder(self):
         d = self.outdir.get(); os.makedirs(d, exist_ok=True)
@@ -1616,43 +1765,48 @@ class App:
         idx = len(self.jobs) - 1
         card = tk.Frame(self.list_frame, bg="#f7fbff",
                         highlightbackground=LINE, highlightthickness=1)
-        card.pack(fill="x", pady=4, padx=2)
-        thumb = tk.Canvas(card, width=150, height=72,
+        # compact row (~50px) so 5-6 downloads are visible together
+        card.pack(fill="x", pady=(1, 0), padx=2)
+        thumb = tk.Canvas(card, width=84, height=40,
                           bg=THUMB_COLORS[idx % len(THUMB_COLORS)],
                           highlightthickness=0)
-        thumb.pack(side="left", padx=10, pady=8)
-        thumb.create_polygon(66, 20, 66, 46, 90, 33, fill="white", outline="")
-        thumb.create_text(75, 62, text=site_of(job.url).upper(), fill="white",
-                          font=(FONT, 7, "bold"))
-        mid = tk.Frame(card, bg="#f7fbff"); mid.pack(side="left", fill="both", expand=True, pady=8)
+        thumb.pack(side="left", padx=(5, 7), pady=3)
+        thumb.create_polygon(36, 11, 36, 26, 49, 18, fill="white", outline="")
+        thumb.create_text(42, 34, text=site_of(job.url).upper(), fill="white",
+                          font=(FONT, 6, "bold"))
+        mid = tk.Frame(card, bg="#f7fbff")
+        mid.pack(side="left", fill="both", expand=True, pady=2)
         title = tk.Label(mid, text=job.title, bg="#f7fbff", fg=TXT, anchor="w",
-                         font=(FONT, 10, "bold"))
+                         font=(FONT, 9, "bold"))
         title.pack(fill="x")
         info = tk.Label(mid, text=f"{site_of(job.url)} · অপেক্ষায়…", bg="#f7fbff", fg=MUT,
-                        anchor="w", justify="left", wraplength=560,
-                        font=(FONT, 9))
-        info.pack(fill="x", pady=(1, 5))
-        bar = GradientBar(mid); bar.configure(bg="#f7fbff"); bar.pack(fill="x", padx=(0, 12))
-        right = tk.Frame(card, bg="#f7fbff"); right.pack(side="right", padx=10, pady=8)
-        pill = Pill(right, "অপেক্ষায়", "#64748b"); pill.configure(bg="#f7fbff"); pill.pack()
-        btns = tk.Frame(right, bg="#f7fbff"); btns.pack(pady=(7, 0))
+                        anchor="w", justify="left", wraplength=620,
+                        font=(FONT, 7))
+        info.pack(fill="x", pady=(0, 2))
+        bar = GradientBar(mid, height=5); bar.configure(bg="#f7fbff")
+        bar.pack(fill="x", padx=(0, 10))
+        right = tk.Frame(card, bg="#f7fbff"); right.pack(side="right", padx=5, pady=2)
+        pill = Pill(right, "অপেক্ষায়", "#64748b")
+        pill.configure(bg="#f7fbff"); pill.pack(anchor="e")
+        btns = tk.Frame(right, bg="#f7fbff"); btns.pack(pady=(2, 0))
         pause_btn = tk.Button(btns, text="⏸ Pause", bg=CARD, fg=TXT, bd=1,
-                              relief="solid", font=(FONT, 9),
+                              relief="solid", font=(FONT, 8), padx=4, pady=0,
                               activebackground=SKY,
                               command=lambda j=job: self.toggle_pause(j))
         pause_btn.pack(side="left")
         play_btn = tk.Button(btns, text="▶ Play", bg=CARD, fg=GREEN_D, bd=1,
-                             relief="solid", font=(FONT, 9, "bold"),
+                             relief="solid", font=(FONT, 8, "bold"),
+                             padx=4, pady=0,
                              activebackground=SKY, state="disabled",
                              command=lambda j=job: self.play_job(j))
-        play_btn.pack(side="left", padx=4)
+        play_btn.pack(side="left", padx=3)
         thumb.bind("<Button-1>", lambda e, j=job: self.play_job(j)
                    if getattr(j, "filepath", "") else None)
         tk.Button(btns, text="📁", bg=CARD, fg=TXT, bd=1, relief="solid",
-                  font=(FONT, 9), activebackground=SKY,
-                  command=self.open_folder).pack(side="left", padx=4)
+                  font=(FONT, 8), padx=4, pady=0, activebackground=SKY,
+                  command=self.open_folder).pack(side="left", padx=3)
         cancel_btn = tk.Button(btns, text="✕ Cancel", bg=CARD, fg=RED, bd=1,
-                               relief="solid", font=(FONT, 9),
+                               relief="solid", font=(FONT, 8), padx=4, pady=0,
                                activebackground="#ffe3e3",
                                command=lambda j=job: self.cancel(j))
         cancel_btn.pack(side="left")
@@ -1666,14 +1820,14 @@ class App:
             return
         r = job.row
         if getattr(job, "thumb_path", "") and r.get("thumb_shown") != job.thumb_path:
-            img = self._thumb_photo(job, 150, 72)
+            img = self._thumb_photo(job, 84, 40)
             if img is not None:
                 cv = r["thumb"]
                 cv.delete("all")
-                cv.create_image(75, 36, image=img)
+                cv.create_image(42, 20, image=img)
                 cv._img = img  # GC থেকে বাঁচাতে reference ধরে রাখা
-                cv.create_oval(62, 23, 88, 49, fill="#101418", outline="")
-                cv.create_polygon(71, 30, 71, 42, 81, 36, fill="white", outline="")
+                cv.create_oval(33, 11, 51, 29, fill="#101418", outline="")
+                cv.create_polygon(40, 15, 40, 25, 48, 20, fill="white", outline="")
                 r["thumb_shown"] = job.thumb_path
         if "play" in r:
             r["play"].configure(
